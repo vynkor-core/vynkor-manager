@@ -281,3 +281,28 @@ async fn ledger_without_previous_field_loads_and_reports_no_previous() {
         "unexpected: {err}"
     );
 }
+
+// ── install refuses a plugin_id the kernel would reject at registration ──
+
+#[tokio::test]
+async fn install_refuses_plugin_id_over_32_bytes() {
+    let sandbox = Sandbox::new();
+    let slug = "a".repeat(33);
+    let zip_path = sandbox.tmp().join("long.zip");
+    fs::write(&zip_path, build_version_archive(&slug, "0.1.0")).unwrap();
+    let Err(err) = install_archive(
+        &ArchiveOrigin::LocalPath(zip_path),
+        sandbox.tmp(),
+        MAX_ARCHIVE,
+        MAX_EXTRACTED,
+        MAX_ENTRIES,
+        false,
+        |_| Ok(()),
+    )
+    .await
+    else {
+        panic!("33-byte plugin_id must be refused");
+    };
+    assert!(err.to_string().contains("max 32"), "{err}");
+    assert!(!plugin_dir(sandbox.tmp()).join(&slug).exists());
+}

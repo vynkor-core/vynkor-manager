@@ -3,5 +3,13 @@
   "version": "0.0.1",
   "permissions": [],
   "binary": "{{name}}",
-  "kernel_compatibility_range": { "min": "0.1.0", "max": "*" }
+  "files": ["{{name}}", "plugin.json"],
+  "kernel_compatibility_range": { "min": "0.1.0", "max": "*" },
+  "actions": [
+    {
+      "name": "hello",
+      "description": "Returns a greeting. Read-only.",
+      "risk": "low"
+    }
+  ]
 }
