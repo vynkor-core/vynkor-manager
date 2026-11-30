@@ -208,6 +208,17 @@ fn files_allowlist_must_cover_binary_and_plugin_json() {
 }
 
 #[test]
+fn plugin_id_the_kernel_would_reject_is_refused() {
+    let tmp = tempdir().unwrap();
+    let long = "a".repeat(33);
+    let plugin_dir = tmp.path().join(&long);
+    write_plugin_dir(&plugin_dir, &long, "0.1.0", "");
+    let err = run(opts(&plugin_dir, tmp.path(), None, "Long")).unwrap_err();
+    assert!(err.to_string().contains("max 32"), "{err}");
+    assert!(!tmp.path().join("dist").exists());
+}
+
+#[test]
 fn files_allowlist_packages_declared_set_flat() {
     let tmp = tempdir().unwrap();
     let plugin_dir = tmp.path().join("full");
