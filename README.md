@@ -87,6 +87,18 @@ but writes nothing. `bundle` moves installed plugins to air-gapped machines;
 import verifies every tree digest against the bundled ledger before
 committing anything.
 
+Plugin ids follow the kernel's registration rule everywhere `vynm` takes
+one (`new`, `package`, and `plugin.json` on `install`): at most 32 bytes
+(the frame target width), ASCII letters, digits, `.`, `-`, `_`, and not
+`kernel`.
+
+### Starting a plugin
+
+`vynm new <name>` scaffolds a Rust plugin: `plugin.json`, `Cargo.toml`
+(published `vynkor-sdk`), `src/main.rs` with one `hello` action and its unit
+tests, a GitHub Actions workflow (fmt, clippy, test, release build), and a
+README with the local-install and `vynm package` steps.
+
 ### Exit codes — scripting contract
 
 The mapping is type-based, not message-based: security refusals carry the

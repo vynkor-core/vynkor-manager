@@ -36,7 +36,7 @@ use crate::registry::{hex_encode, verify_entry_signature, RegistryEntry};
 use crate::sign;
 use crate::source::official_source;
 use crate::state::format_ts;
-use crate::validate::validate_identifier;
+use crate::validate::validate_plugin_id;
 use vynkor_wire::manifest::{default_resolver, validate_manifest, InstallManifest};
 
 /// Everything `vynm package` needs. Display metadata (name/description/
@@ -350,7 +350,7 @@ pub fn run(opts: PackageOpts<'_>) -> Result<(), VynmError> {
         .map_err(|e| VynmError::InvalidInput(format!("invalid plugin.json: {e}")))?;
 
     let slug = manifest.plugin_id.clone();
-    validate_identifier(&slug, 64).map_err(|e| {
+    validate_plugin_id(&slug).map_err(|e| {
         VynmError::InvalidInput(format!("invalid plugin_id '{slug}' in manifest: {e}"))
     })?;
     let version = manifest.version.clone();

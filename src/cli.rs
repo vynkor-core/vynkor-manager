@@ -1585,10 +1585,8 @@ fn new_cmd(name: &str, force: bool) -> Result<(), VynmError> {
     eprintln!("scaffolded ./{name}/");
     println!("next steps:");
     println!("  cd {name}");
-    println!("  cargo build");
-    println!("  # package the archive, then sign the registry entry:");
-    println!("  vynm keygen <name> && vynm sign --key <name>.key --slug {name} --version 0.0.1 \\");
-    println!("    --sha256 <archive-sha256> --archive-url <url> --min 0.1.0");
+    println!("  cargo test && cargo build --release");
+    println!("  # try it locally and publish: see {name}/README.md");
     Ok(())
 }
 

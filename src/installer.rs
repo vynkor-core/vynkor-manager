@@ -344,6 +344,15 @@ fn commit_staged(
             return Err(VynmError::Internal(e.to_string()));
         }
     };
+    // the kernel would refuse this id at registration; fail the install
+    // instead of leaving a plugin that restarts forever
+    if let Err(e) = crate::validate::validate_plugin_id(&manifest.plugin_id) {
+        let _ = fs::remove_dir_all(stage_dir);
+        return Err(VynmError::InvalidInput(format!(
+            "invalid plugin_id '{}' in plugin.json: {e}",
+            manifest.plugin_id
+        )));
+    }
 
     // Step 8 — V-10 confirmation gate: everything below this line is
     // user-visible (dest swap, ledger record; drop-in is caller-side), so the
