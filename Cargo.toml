@@ -1,6 +1,6 @@
 [package]
 name = "vynkor-manager"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 rust-version = "1.85.0"
 description = "vynm — plugin marketplace manager for vynkor: install, update, and manage kernel plugins from registries."
@@ -35,7 +35,7 @@ sha2 = "0.11"
 semver = "1"
 # shared plugin-manifest parsing/validation (single implementation, V-01);
 # the no-kernel-crate rule is untouched — wire is a separate crate
-vynkor-wire = { version = "0.0.4", features = ["manifest"] }
+vynkor-wire = { version = "0.0.6", features = ["manifest"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 indicatif = "0.18"
 clap = { version = "4", features = ["derive"] }
