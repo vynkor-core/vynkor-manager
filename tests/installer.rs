@@ -553,7 +553,10 @@ async fn disable_enable_cycle_after_real_install() {
         binary_path: &plugin_dir(tmp).join("cycler/cycler"),
         sandbox: true,
     };
-    assert!(vynkor_manager::dropin::write_plugin_config(&plugins_d, &params).unwrap());
+    assert!(matches!(
+        vynkor_manager::dropin::write_plugin_config(&plugins_d, &params).unwrap(),
+        vynkor_manager::dropin::DropinWrite::Written(_)
+    ));
 
     assert_eq!(
         disable_plugin_config(&plugins_d, &installed.slug).unwrap(),
@@ -929,7 +932,10 @@ async fn archive_local_zip_happy_path() {
         binary_path: &installed.binary_path,
         sandbox: true,
     };
-    assert!(vynkor_manager::dropin::write_plugin_config(&tmp.join("plugins.d"), &params).unwrap());
+    assert!(matches!(
+        vynkor_manager::dropin::write_plugin_config(&tmp.join("plugins.d"), &params).unwrap(),
+        vynkor_manager::dropin::DropinWrite::Written(_)
+    ));
     assert!(tmp.join("plugins.d").join("local-dev.yaml").exists());
 }
 

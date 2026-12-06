@@ -83,13 +83,44 @@ pub fn render_dropin(params: &DropinParams<'_>, include_sandbox: bool) -> String
 /// untouched. `create_new` (O_CREAT|O_EXCL) never follows a symlink, so a
 /// pre-planted link cannot redirect the write onto an arbitrary target
 /// (AUDIT M-09 class). Security boundary — ported verbatim.
+/// What [`write_plugin_config`] did with the slug's drop-in.
+#[derive(Debug, PartialEq, Eq)]
+pub enum DropinWrite {
+    /// A new `<slug>.yaml` was written.
+    Written(PathBuf),
+    /// `<slug>.yaml` already existed; the operator's copy was kept.
+    Exists(PathBuf),
+    /// The operator disabled the plugin (`<slug>.yaml.disabled`); nothing
+    /// was written, so an install or update does not re-enable it.
+    Disabled(PathBuf),
+}
+
+impl DropinWrite {
+    /// One line for the install/update/bundle output.
+    pub fn message(&self) -> String {
+        match self {
+            DropinWrite::Written(p) => format!("Auto-spawn entry: {}", p.display()),
+            DropinWrite::Exists(p) => {
+                format!("drop-in {} already exists — left untouched", p.display())
+            }
+            DropinWrite::Disabled(p) => format!(
+                "drop-in {} is disabled — left disabled (`vynm enable` to turn it on)",
+                p.display()
+            ),
+        }
+    }
+}
+
 pub fn write_plugin_config(
     plugins_dir: &Path,
     params: &DropinParams<'_>,
-) -> Result<bool, VynmError> {
+) -> Result<DropinWrite, VynmError> {
     validate_slug(params.slug)?;
     fs::create_dir_all(plugins_dir).map_err(VynmError::Io)?;
-    let path = plugins_dir.join(format!("{}.yaml", params.slug));
+    let (path, disabled) = dropin_paths(plugins_dir, params.slug);
+    if disabled.exists() && path.symlink_metadata().is_err() {
+        return Ok(DropinWrite::Disabled(disabled));
+    }
 
     let body = render_dropin(params, cfg!(target_os = "linux"));
     match fs::OpenOptions::new()
@@ -100,9 +131,9 @@ pub fn write_plugin_config(
         Ok(mut f) => {
             use std::io::Write;
             f.write_all(body.as_bytes()).map_err(VynmError::Io)?;
-            Ok(true)
+            Ok(DropinWrite::Written(path))
         }
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(DropinWrite::Exists(path)),
         Err(e) => Err(VynmError::Io(e)),
     }
 }

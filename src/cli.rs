@@ -1030,21 +1030,10 @@ async fn install_cmd(
         binary_path: &installed.binary_path,
         sandbox: installed.sandbox_hint,
     };
-    let written = write_plugin_config(&ctx.plugins_dir, &params)?;
-    match written {
-        true => println!(
-            "   Auto-spawn entry: {}",
-            ctx.plugins_dir
-                .join(format!("{}.yaml", installed.slug))
-                .display()
-        ),
-        false => println!(
-            "   drop-in {} already exists — left untouched",
-            ctx.plugins_dir
-                .join(format!("{}.yaml", installed.slug))
-                .display()
-        ),
-    }
+    println!(
+        "   {}",
+        write_plugin_config(&ctx.plugins_dir, &params)?.message()
+    );
     Ok(ResolutionReceipt {
         source_name: src.name,
     })
@@ -1093,21 +1082,10 @@ async fn install_archive_cmd(
         binary_path: &installed.binary_path,
         sandbox: installed.sandbox_hint,
     };
-    let written = write_plugin_config(&ctx.plugins_dir, &params)?;
-    match written {
-        true => println!(
-            "   Auto-spawn entry: {}",
-            ctx.plugins_dir
-                .join(format!("{}.yaml", installed.slug))
-                .display()
-        ),
-        false => println!(
-            "   drop-in {} already exists — left untouched",
-            ctx.plugins_dir
-                .join(format!("{}.yaml", installed.slug))
-                .display()
-        ),
-    }
+    println!(
+        "   {}",
+        write_plugin_config(&ctx.plugins_dir, &params)?.message()
+    );
     Ok(())
 }
 
