@@ -356,17 +356,7 @@ fn commit_bundle(
             binary_path: &dest.join(&manifest.binary),
             sandbox: manifest.sandbox.unwrap_or(true),
         };
-        match write_plugin_config(plugins_d, &params)? {
-            true => println!(
-                "   drop-in written: {}/{}.yaml",
-                plugins_d.display(),
-                entry.slug
-            ),
-            false => println!(
-                "   drop-in {}.yaml already exists — left untouched",
-                entry.slug
-            ),
-        }
+        println!("   {}", write_plugin_config(plugins_d, &params)?.message());
         println!(
             "✓ imported {}@{} (source: {})",
             entry.slug, entry.version, entry.source

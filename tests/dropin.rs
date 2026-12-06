@@ -22,14 +22,17 @@ fn write_plugin_config_creates_dropin_file() {
     let tmp = tempdir().unwrap();
     let plugins_dir = tmp.path().join("plugins.d");
 
-    assert!(write_plugin_config(
-        &plugins_dir,
-        &params(
-            "ping-pong",
-            "/home/u/.local/lib/vyn/plugins/ping-pong/ping-pong"
+    assert!(matches!(
+        write_plugin_config(
+            &plugins_dir,
+            &params(
+                "ping-pong",
+                "/home/u/.local/lib/vyn/plugins/ping-pong/ping-pong"
+            )
         )
-    )
-    .unwrap());
+        .unwrap(),
+        vynkor_manager::dropin::DropinWrite::Written(_)
+    ));
 
     let path = plugins_dir.join("ping-pong.yaml");
     assert!(path.exists());
@@ -95,7 +98,10 @@ fn write_plugin_config_keeps_existing_file() {
     let path = plugins_dir.join("database.yaml");
     fs::write(&path, "id: database\nbinary: /custom/database\n").unwrap();
 
-    assert!(!write_plugin_config(&plugins_dir, &params("database", "/x/database")).unwrap());
+    assert!(matches!(
+        write_plugin_config(&plugins_dir, &params("database", "/x/database")).unwrap(),
+        vynkor_manager::dropin::DropinWrite::Exists(_)
+    ));
 
     assert_eq!(
         fs::read_to_string(&path).unwrap(),
@@ -114,7 +120,10 @@ fn write_plugin_config_does_not_follow_symlink() {
     fs::write(&victim, "do not touch").unwrap();
     std::os::unix::fs::symlink(&victim, plugins_dir.join("pwned.yaml")).unwrap();
 
-    assert!(!write_plugin_config(&plugins_dir, &params("pwned", "/x/pwned")).unwrap());
+    assert!(matches!(
+        write_plugin_config(&plugins_dir, &params("pwned", "/x/pwned")).unwrap(),
+        vynkor_manager::dropin::DropinWrite::Exists(_)
+    ));
     assert_eq!(fs::read_to_string(&victim).unwrap(), "do not touch");
 }
 
@@ -280,4 +289,28 @@ fn enable_plugin_config_already_enabled() {
     let outcome = enable_plugin_config(&plugins_dir, "ai").unwrap();
     assert_eq!(outcome, Toggle::Already);
     assert!(plugins_dir.join("ai.yaml").exists());
+}
+
+// an operator-disabled plugin stays disabled across install/update: no
+// fresh `<slug>.yaml` next to `<slug>.yaml.disabled` (it re-enabled `stt`
+// next to `speech`, and the kernel then refused every stt_* call)
+#[test]
+fn write_plugin_config_leaves_disabled_dropin_disabled() {
+    let tmp = tempdir().unwrap();
+    let plugins_dir = tmp.path().join("plugins.d");
+    fs::create_dir_all(&plugins_dir).unwrap();
+    let disabled = plugins_dir.join("stt.yaml.disabled");
+    fs::write(&disabled, "id: stt\nbinary: /custom/stt\n").unwrap();
+
+    let w = write_plugin_config(&plugins_dir, &params("stt", "/x/stt")).unwrap();
+    assert_eq!(
+        w,
+        vynkor_manager::dropin::DropinWrite::Disabled(disabled.clone())
+    );
+    assert!(w.message().contains("vynm enable"));
+    assert!(!plugins_dir.join("stt.yaml").exists());
+    assert_eq!(
+        fs::read_to_string(&disabled).unwrap(),
+        "id: stt\nbinary: /custom/stt\n"
+    );
 }

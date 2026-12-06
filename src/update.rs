@@ -545,14 +545,10 @@ pub async fn update_cmd_with_ask(
                     binary_path: &installed.binary_path,
                     sandbox: installed.sandbox_hint,
                 };
-                let path = ctx.plugins_dir.join(format!("{}.yaml", installed.slug));
-                match write_plugin_config(&ctx.plugins_dir, &params)? {
-                    true => println!("   Auto-spawn entry: {}", path.display()),
-                    false => println!(
-                        "   drop-in {} already exists — left untouched",
-                        path.display()
-                    ),
-                }
+                println!(
+                    "   {}",
+                    write_plugin_config(&ctx.plugins_dir, &params)?.message()
+                );
             }
             Err(e) => {
                 restore_shelve(shelved)?;
