@@ -366,6 +366,17 @@ pub enum Command {
     Enable { slug: String },
     /// Stop auto-spawning an installed plugin (drop-in renamed .disabled)
     Disable { slug: String },
+    /// Take hand-placed plugins in the plugin dir into the ledger as dev
+    /// installs: verify reports them as DEV, update skips them. Re-run
+    /// after a rebuild to re-baseline.
+    Adopt {
+        /// plugin slugs (directory names under the plugin dir)
+        #[arg(required = true)]
+        slugs: Vec<String>,
+        /// replace an existing store/local ledger entry (e.g. a TAMPERED one)
+        #[arg(long)]
+        force: bool,
+    },
     /// Verify installed trees against the ledger's tree digests;
     /// no slug = every ledger entry
     Verify {
@@ -634,6 +645,7 @@ pub async fn run(cli: &Cli) -> Result<(), VynmError> {
         Command::Remove { slug } => remove_cmd(&ctx, slug),
         Command::Enable { slug } => enable_cmd(&ctx, slug),
         Command::Disable { slug } => disable_cmd(&ctx, slug),
+        Command::Adopt { slugs, force } => crate::adopt::adopt_cmd(&ctx.tmp_dir, slugs, *force),
         Command::Verify { slug } => crate::verify::verify_cmd(&ctx.tmp_dir, slug.as_deref()),
         Command::Outdated { json } => crate::update::outdated_cmd(&ctx, *json).await,
         Command::Update {

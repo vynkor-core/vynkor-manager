@@ -70,6 +70,7 @@ vynm list [--source N] [--json]
 vynm outdated [--json]
 vynm update [slug] [--force] [-y] [--dry-run]
 vynm verify [slug]
+vynm adopt <slug>... [--force]
 vynm rollback <slug>
 vynm remove|enable|disable <slug>
 vynm bundle export [slugs...] [--out F] [--force]
@@ -86,6 +87,13 @@ guarantee. `--dry-run` resolves and prints the plan (permissions included)
 but writes nothing. `bundle` moves installed plugins to air-gapped machines;
 import verifies every tree digest against the bundled ledger before
 committing anything.
+
+`adopt` takes plugins you put in the plugin dir by hand (a local build, a
+copied tree) into the ledger as `dev` installs: `verify` reports them as
+`DEV` (or `DEV (changed since adopt)`) instead of `TAMPERED`, and `update`
+never replaces them. Re-run it after a rebuild to re-baseline; `--force`
+re-records a store install whose tree you rebuilt. `vynm install <slug>`
+over a dev install hands it back to the store.
 
 Plugin ids follow the kernel's registration rule everywhere `vynm` takes
 one (`new`, `package`, and `plugin.json` on `install`): at most 32 bytes
