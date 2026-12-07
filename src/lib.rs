@@ -1,3 +1,4 @@
+pub mod adopt;
 pub mod bundle;
 pub mod cli;
 pub mod dropin;

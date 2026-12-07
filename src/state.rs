@@ -20,6 +20,11 @@ pub const DEFAULT_SOURCE: &str = "official";
 /// never-updatable via registries (no registry owns their content).
 pub const LOCAL_SOURCE: &str = "local";
 
+/// FND-05: origin source name for `vynm adopt` — a hand-placed tree taken
+/// into the ledger. Never updated from registries; `verify` reports it as
+/// DEV (with "changed" when the tree moved since adopt), never TAMPERED.
+pub const DEV_SOURCE: &str = "dev";
+
 fn default_source() -> String {
     DEFAULT_SOURCE.to_string()
 }

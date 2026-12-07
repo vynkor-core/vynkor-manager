@@ -19,7 +19,7 @@ use crate::error::VynmError;
 use crate::installer::{format_permission_preview, install};
 use crate::registry::{fetch_registry, RegistryEntry};
 use crate::source::RegistrySource;
-use crate::state::{load_state, InstalledEntry, LOCAL_SOURCE};
+use crate::state::{load_state, InstalledEntry, DEV_SOURCE, LOCAL_SOURCE};
 
 // ── comparison model ────────────────────────────────────────────────────────
 
@@ -38,6 +38,8 @@ pub enum RowKind {
     Unparsable(String),
     /// ledger says `source: "local"` — never updatable via registries
     LocalSource,
+    /// ledger says `source: "dev"` (vynm adopt) — never updatable either
+    DevSource,
     /// origin source no longer in config
     SourceGone,
     /// origin source configured but disabled
@@ -65,6 +67,7 @@ impl Row {
     fn skip_reason(&self) -> Option<&'static str> {
         match self.kind {
             RowKind::LocalSource => Some("local installs never update"),
+            RowKind::DevSource => Some("dev installs (vynm adopt) never update"),
             _ => None,
         }
     }
@@ -179,7 +182,7 @@ pub async fn survey(ctx: &Ctx, scope: Option<&str>) -> Result<Survey, VynmError>
     let mut survey = Survey::default();
     for name in order {
         let idxs = &groups[&name];
-        if name == LOCAL_SOURCE {
+        if name == LOCAL_SOURCE || name == DEV_SOURCE {
             for i in idxs {
                 rows[*i] = Some(local_row(selected[*i]));
             }
@@ -236,7 +239,11 @@ fn base_row(e: &InstalledEntry) -> Row {
 
 fn local_row(e: &InstalledEntry) -> Row {
     let mut r = base_row(e);
-    r.kind = RowKind::LocalSource;
+    r.kind = if e.source == DEV_SOURCE {
+        RowKind::DevSource
+    } else {
+        RowKind::LocalSource
+    };
     r
 }
 
@@ -293,6 +300,7 @@ fn kind_label(row: &Row) -> String {
         RowKind::Rebuild => "REBUILD?".into(),
         RowKind::Unparsable(r) => format!("? ({r})"),
         RowKind::LocalSource => "local".into(),
+        RowKind::DevSource => "dev".into(),
         RowKind::SourceGone => format!("origin '{}' no longer configured", row.source_name),
         RowKind::SourceDisabled => format!("origin '{}' disabled", row.source_name),
         RowKind::FetchFailed(e) => format!("registry unavailable ({e})"),
@@ -349,7 +357,8 @@ pub async fn outdated_cmd(ctx: &Ctx, json: bool) -> Result<(), VynmError> {
             RowKind::FetchFailed(_)
             | RowKind::SourceDisabled
             | RowKind::SourceGone
-            | RowKind::LocalSource => "skipped",
+            | RowKind::LocalSource
+            | RowKind::DevSource => "skipped",
         };
         *counts.entry(bucket).or_default() += 1;
         println!(
