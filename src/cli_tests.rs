@@ -413,3 +413,19 @@ fn completions_generate_for_all_contract_shells() {
         );
     }
 }
+
+#[test]
+fn unpinned_install_gets_only_the_latest_version() {
+    // registry documents list versions oldest first; install() takes the
+    // first slug match, so the unpinned path must narrow to the latest
+    let doc = vec![
+        entry("notes", "0.1.0", "stable"),
+        entry("notes", "0.2.1", "stable"),
+        entry("notes", "0.2.2", "stable"),
+        entry("other", "5.0.0", "stable"),
+    ];
+    let narrowed = super::latest_only(&doc, "notes");
+    assert_eq!(narrowed.len(), 1);
+    assert_eq!(narrowed[0].version, "0.2.2");
+    assert!(super::latest_only(&doc, "missing").is_empty());
+}
