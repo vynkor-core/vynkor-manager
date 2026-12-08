@@ -327,7 +327,7 @@ pub enum Command {
         #[arg(long)]
         source: Option<String>,
         /// Skip the permission confirmation prompt — for scripts/CI
-        #[arg(long)]
+        #[arg(short = 'y', long)]
         yes: bool,
         /// Archive installs only: accept insecure http:// direct archive
         /// URLs (the archive-mode equivalent of allow_unsigned on a source)
