@@ -4,6 +4,7 @@ pub mod cli;
 pub mod dropin;
 pub mod error;
 pub mod init;
+pub mod install_dev;
 pub mod installer;
 pub mod keygen;
 pub mod package;

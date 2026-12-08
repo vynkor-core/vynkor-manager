@@ -64,6 +64,7 @@ vynm — drop-ins are just files.
 
 ```text
 vynm install <target> [--source N] [-y] [--allow-unsigned] [--dry-run]
+vynm install --dev <build-dir> [-y] [--dry-run]
 vynm search <query> [--source N] [--json]
 vynm info <target> [--source N] [--json]
 vynm list [--source N] [--json]
@@ -94,6 +95,14 @@ copied tree) into the ledger as `dev` installs: `verify` reports them as
 never replaces them. Re-run it after a rebuild to re-baseline; `--force`
 re-records a store install whose tree you rebuilt. `vynm install <slug>`
 over a dev install hands it back to the store.
+
+`install --dev <dir>` installs a local build (a dir with `plugin.json` and
+the built binary, the layout `vynm package` takes) through the same pipeline
+as an archive install: manifest check, permission prompt, swap with the
+previous tree kept for `rollback`, drop-in config. The ledger records it as
+`dev` with the build dir as its source, so `verify` shows `DEV` and `update`
+skips it. Only the files the manifest lists (or the binary and
+`plugin.json`) are copied.
 
 Plugin ids follow the kernel's registration rule everywhere `vynm` takes
 one (`new`, `package`, and `plugin.json` on `install`): at most 32 bytes
