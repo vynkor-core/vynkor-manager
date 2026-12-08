@@ -76,6 +76,9 @@ struct RawRegistry {
 struct RawConfig {
     #[serde(default)]
     plugins_dir: Option<PathBuf>,
+    /// kernel `data_dir`: plugin data snapshots (FND-07)
+    #[serde(default)]
+    data_dir: Option<PathBuf>,
     #[serde(default)]
     registry_url: Option<String>,
     #[serde(default)]
@@ -232,6 +235,9 @@ impl Ctx {
         let mut sources = build_sources(&raw)
             .map_err(|e| VynmError::InvalidInput(format!("{config_path}: {e}")))?;
         apply_env_overrides(&mut sources);
+        if let Some(dir) = &raw.data_dir {
+            crate::data_snapshot::set_config_data_dir(dir.clone());
+        }
         Ok(Self {
             plugins_dir: resolve_plugins_dir(config_path, raw.plugins_dir.as_deref()),
             sources,
