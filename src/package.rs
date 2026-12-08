@@ -76,7 +76,7 @@ fn sha256_file(path: &Path) -> Result<String, VynmError> {
 /// package.sh); otherwise the legacy pair `[binary, plugin.json]`.
 /// Archive entries are FLAT (basename only) — `zip -j` parity with
 /// package.sh and with what `extract_zip` expects at extraction root.
-fn collect_archive_files(
+pub(crate) fn collect_archive_files(
     dir: &Path,
     manifest: &InstallManifest,
 ) -> Result<Vec<(String, PathBuf)>, VynmError> {
@@ -160,7 +160,7 @@ fn collect_src_files(dir: &Path, slug: &str) -> Result<Vec<(String, PathBuf)>, V
     Ok(out)
 }
 
-fn write_zip(files: &[(String, PathBuf)], dest: &Path) -> Result<(), VynmError> {
+pub(crate) fn write_zip(files: &[(String, PathBuf)], dest: &Path) -> Result<(), VynmError> {
     let file = fs::File::create(dest).map_err(VynmError::Io)?;
     let mut zip = ZipWriter::new(file);
     let base_opts =
