@@ -316,13 +316,18 @@ pub enum Command {
     /// `./`, `../` or `/`, or ending in `.zip`, is an ARCHIVE install;
     /// anything else is `[<source>/]<slug>[@<version>]` against registries.
     /// Archives are not versioned — `./x.zip@1.0` is a hard error.
+    /// With `--dev`, the argument is a local build dir (plugin.json + binary).
     Install {
         slug: String,
+        /// Install a local build dir as a `dev` install: verify shows DEV,
+        /// update skips it
+        #[arg(long, conflicts_with_all = ["source", "allow_unsigned"])]
+        dev: bool,
         /// Registry source name (see the configured sources)
         #[arg(long)]
         source: Option<String>,
         /// Skip the permission confirmation prompt — for scripts/CI
-        #[arg(long)]
+        #[arg(short = 'y', long)]
         yes: bool,
         /// Archive installs only: accept insecure http:// direct archive
         /// URLs (the archive-mode equivalent of allow_unsigned on a source)
@@ -606,6 +611,15 @@ pub async fn run(cli: &Cli) -> Result<(), VynmError> {
             yes,
             allow_unsigned,
             dry_run,
+            dev,
+        } if *dev => install_dev_cmd(&ctx, Path::new(slug), *yes, *dry_run).await,
+        Command::Install {
+            slug,
+            source,
+            yes,
+            allow_unsigned,
+            dry_run,
+            ..
         } => match classify_install_target(slug)? {
             // V-15 archive mode: no registry resolution, --source is a misuse
             InstallKind::Archive => {
@@ -1057,6 +1071,47 @@ async fn install_cmd(
 /// V-15 — archive-mode install: local zip or direct URL, no registry involved.
 /// Same gate/swap/record tail as [`install_cmd`]; the ledger records
 /// `source: "local"` so V-12 update resolution can exclude these installs.
+async fn install_dev_cmd(ctx: &Ctx, dir: &Path, yes: bool, dry_run: bool) -> Result<(), VynmError> {
+    if dry_run {
+        let plan = crate::install_dev::plan(dir)?;
+        print!("{}", format_permission_preview(&plan.manifest));
+        println!(
+            "dry run: would install {}@{} from {} as a dev install ({})",
+            plan.manifest.plugin_id,
+            plan.manifest.version,
+            dir.display(),
+            plan.files.join(", ")
+        );
+        return Ok(());
+    }
+    let installed = crate::install_dev::install_dev(
+        &ctx.tmp_dir,
+        dir,
+        MAX_ARCHIVE_BYTES,
+        MAX_EXTRACTED_BYTES,
+        MAX_ARCHIVE_ENTRIES,
+        |manifest| confirm_install(manifest, yes, std::io::stdin().is_terminal()),
+    )
+    .await?;
+    println!(
+        "✓ {}: installed {} from {} as a dev install",
+        installed.slug,
+        installed.version,
+        dir.display()
+    );
+    let params = DropinParams {
+        slug: &installed.slug,
+        plugin_id: &installed.plugin_id,
+        binary_path: &installed.binary_path,
+        sandbox: installed.sandbox_hint,
+    };
+    println!(
+        "   {}",
+        write_plugin_config(&ctx.plugins_dir, &params)?.message()
+    );
+    Ok(())
+}
+
 async fn install_archive_cmd(
     ctx: &Ctx,
     origin: &str,
