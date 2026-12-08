@@ -938,3 +938,44 @@ fn signature_rejected_with_wrong_public_key() {
     let wrong_key = "00".repeat(32);
     assert!(verify_entry_signature(&entry, &wrong_key).is_err());
 }
+
+// FND-06 key rotation: a source may trust several keys at once.
+#[test]
+fn signature_verifies_against_any_listed_key() {
+    use ed25519_dalek::SigningKey;
+    let entry = signed_entry("stable");
+    let other = hex_encode(
+        SigningKey::from_bytes(&[7u8; 32])
+            .verifying_key()
+            .as_bytes(),
+    );
+
+    assert!(verify_entry_signature(&entry, TEST_PUB_HEX).is_ok());
+    for list in [
+        format!("{other},{TEST_PUB_HEX}"),
+        format!("{TEST_PUB_HEX}, {other}"),
+        format!("{other}\n{TEST_PUB_HEX}"),
+    ] {
+        assert!(verify_entry_signature(&entry, &list).is_ok(), "{list}");
+    }
+    // the signing key dropped from the list = revoked
+    assert!(matches!(
+        verify_entry_signature(&entry, &other),
+        Err(VynmError::Verification(_))
+    ));
+    // a malformed key anywhere in the list is a config error, not a pass
+    assert!(matches!(
+        verify_entry_signature(&entry, &format!("{TEST_PUB_HEX},abcd")),
+        Err(VynmError::Internal(_))
+    ));
+    assert!(matches!(
+        verify_entry_signature(&entry, " , "),
+        Err(VynmError::Internal(_))
+    ));
+}
+
+#[test]
+fn split_public_keys_ignores_separators() {
+    assert_eq!(split_public_keys(" a, b\nc ,,"), vec!["a", "b", "c"]);
+    assert!(split_public_keys("").is_empty());
+}

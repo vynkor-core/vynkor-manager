@@ -429,7 +429,8 @@ pub fn run(opts: PackageOpts<'_>) -> Result<(), VynmError> {
             entry.signature = signature.clone();
             let derived_pk = hex_encode(&key.verifying_key().to_bytes());
             verify_entry_signature(&entry, &derived_pk)?;
-            if official_source().public_key.as_deref() != Some(derived_pk.as_str()) {
+            let pinned = official_source().public_key.unwrap_or_default();
+            if !crate::registry::split_public_keys(&pinned).contains(&derived_pk.as_str()) {
                 eprintln!(
                     "warning: signing key public key {derived_pk} does not match the \
                      pinned maintainer public key — `vynm install` will reject this \
