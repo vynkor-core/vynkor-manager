@@ -56,6 +56,9 @@ struct RawRegistry {
     url: String,
     #[serde(default)]
     public_key: Option<String>,
+    /// FND-06 rotation: several trusted keys; merged with `public_key`.
+    #[serde(default)]
+    public_keys: Vec<String>,
     #[serde(default)]
     allow_unsigned: bool,
     #[serde(default)]
@@ -83,6 +86,21 @@ struct RawConfig {
     allow_unsigned: Option<bool>,
     #[serde(default)]
     registries: Vec<RawRegistry>,
+}
+
+/// `public_key` plus `public_keys` as one comma-separated value (the form
+/// `verify_entry_signature` takes); `None` when neither names a key.
+fn merge_keys(single: Option<&str>, list: &[String]) -> Option<String> {
+    let keys: Vec<&str> = single
+        .into_iter()
+        .chain(list.iter().map(String::as_str))
+        .flat_map(crate::registry::split_public_keys)
+        .collect();
+    if keys.is_empty() {
+        None
+    } else {
+        Some(keys.join(","))
+    }
 }
 
 /// Map parsed config onto the configured source list:
@@ -129,7 +147,7 @@ fn build_sources(raw: &RawConfig) -> Result<Vec<RegistrySource>, String> {
         out.push(RegistrySource {
             name: r.name.clone(),
             url: r.url.clone(),
-            public_key: r.public_key.clone(),
+            public_key: merge_keys(r.public_key.as_deref(), &r.public_keys),
             allow_unsigned: r.allow_unsigned,
             cache_ttl_secs: r.cache_ttl_secs.unwrap_or(DEFAULT_CACHE_TTL_SECS),
             enabled: r.enabled,

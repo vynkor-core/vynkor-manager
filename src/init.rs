@@ -41,6 +41,9 @@ pub const CONFIG_TEMPLATE: &str = r#"# vynkor shared product config — ONE file
 #   url             registry.json document URL (https:// recommended)
 #   public_key      ed25519 hex key: entries must carry a valid signature;
 #                   omit the whole field to run an UNSIGNED source
+#   public_keys     list of extra trusted keys, merged with public_key; an
+#                   entry verifies if any one key signed it (key rotation:
+#                   trust old + new, then drop the old key to revoke it)
 #   allow_unsigned  also accept http:// urls + unsigned content from this
 #                   source (interactive consent still applies)
 #   cache_ttl_secs  local cache lifetime in seconds (default 3600)

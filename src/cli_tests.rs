@@ -429,3 +429,19 @@ fn unpinned_install_gets_only_the_latest_version() {
     assert_eq!(narrowed[0].version, "0.2.2");
     assert!(super::latest_only(&doc, "missing").is_empty());
 }
+
+// FND-06: `public_keys:` merges with `public_key:` into one trusted list.
+#[test]
+fn registry_public_keys_list_merges_with_single_key() {
+    let raw: super::RawConfig = serde_yaml::from_str(
+        "registries:\n\
+         - name: a\n  url: https://a/registry.json\n  public_key: k1\n  public_keys: [k2, k3]\n\
+         - name: b\n  url: https://b/registry.json\n  public_keys: [k4]\n\
+         - name: c\n  url: https://c/registry.json\n  public_keys: []\n",
+    )
+    .unwrap();
+    let s = super::build_sources(&raw).unwrap();
+    assert_eq!(s[0].public_key.as_deref(), Some("k1,k2,k3"));
+    assert_eq!(s[1].public_key.as_deref(), Some("k4"));
+    assert_eq!(s[2].public_key, None);
+}
