@@ -1,6 +1,7 @@
 pub mod adopt;
 pub mod bundle;
 pub mod cli;
+pub mod data_snapshot;
 pub mod dropin;
 pub mod error;
 pub mod init;

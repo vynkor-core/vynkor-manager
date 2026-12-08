@@ -47,9 +47,15 @@ demand.
   `registry.json` upsert.
 - `rollback` / `bundle` — restore the previous installed version kept by the
   last update, and move plugins between machines as one offline archive.
+  An update also copies the plugin's data (`<data_dir>/plugins/<slug>` and
+  its `database` namespace `<data_dir>/plugins/database/<slug>.db*`) to
+  `<slug>.prev.data`; `rollback` swaps it back, so the old binary never
+  reads data the new one migrated. `data_dir` comes from the kernel config
+  (default `~/.local/share/vyn/data`). Update an idle plugin: the copy is
+  taken while the kernel runs.
 
 Env overrides follow the manager namespace: `VYNM_STATE_DIR`,
-`VYNM_PLUGIN_DIR`.
+`VYNM_PLUGIN_DIR`, `VYNM_DATA_DIR`.
 
 ## Dependency direction
 

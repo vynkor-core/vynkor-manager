@@ -129,6 +129,24 @@ pub fn run(tmp_dir: &Path, slug: &str) -> Result<(), VynmError> {
         "✓ '{slug}': rolled back {} -> {}",
         entry.version, prev.version
     );
+    match crate::data_snapshot::swap_on_rollback(&base, slug) {
+        Ok(crate::data_snapshot::Restore::Restored) => {
+            println!("   data restored to its state before the update (the newer data is kept for a roll forward)")
+        }
+        Ok(crate::data_snapshot::Restore::NoSnapshot) => {
+            if crate::data_snapshot::has_data(slug) {
+                println!("⚠ no data snapshot for this version: the data is left as the newer version wrote it")
+            }
+        }
+        Ok(crate::data_snapshot::Restore::Skipped) => {
+            println!(
+                "⚠ '{slug}' holds every plugin's database namespace: its data is not rolled back"
+            )
+        }
+        Err(e) => {
+            println!("⚠ could not restore the data of '{slug}' ({e}); the data is left as it was")
+        }
+    }
     println!("   drop-in left untouched (binary path is stable across versions)");
     println!(
         "⚠ running plugins keep executing the old binary — restart the kernel \
