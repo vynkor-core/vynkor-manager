@@ -412,6 +412,9 @@ fn commit_staged(
         if prev_dir.exists() {
             let _ = fs::remove_dir_all(&prev_dir);
         }
+        // FND-07: the data goes with the demoted tree, so a rollback can
+        // restore both. Best effort: never fails the install.
+        crate::data_snapshot::snapshot_before_install(&plugin_base, slug);
         if let Err(e) = fs::rename(&dest, &bak) {
             let _ = fs::remove_dir_all(stage_dir);
             return Err(VynmError::Io(e));
