@@ -154,19 +154,43 @@ pub fn signed_message(entry: &RegistryEntry) -> String {
     )
 }
 
-/// Verify `entry.signature` against the source's configured public key.
+/// The keys in a source's `public_key` value: one or more 64-hex Ed25519
+/// keys separated by commas or whitespace. Several keys exist only during a
+/// key rotation (FND-06): entries signed by either key verify, and dropping
+/// the old key from the list revokes it.
+pub fn split_public_keys(public_keys: &str) -> Vec<&str> {
+    public_keys
+        .split(|c: char| c == ',' || c.is_whitespace())
+        .filter(|k| !k.is_empty())
+        .collect()
+}
+
+/// Verify `entry.signature` against the source's configured public key(s).
 /// Unlike the kernel original there is no pinned-key fallback: callers pass
-/// `source.public_key` and simply don't reach this when it is `None`.
+/// `source.public_key` and simply don't reach this when it is `None`. With
+/// several keys (see [`split_public_keys`]) the entry verifies when any one
+/// of them produced the signature; every key must still be well-formed.
 pub fn verify_entry_signature(
     entry: &RegistryEntry,
     public_key_hex: &str,
 ) -> Result<(), VynmError> {
-    let key_bytes = hex_decode(public_key_hex)?;
-    let key_bytes: [u8; 32] = key_bytes
-        .try_into()
-        .map_err(|_| VynmError::Internal("marketplace public key must be 32 bytes".into()))?;
-    let verifying_key = VerifyingKey::from_bytes(&key_bytes)
-        .map_err(|e| VynmError::Internal(format!("invalid marketplace public key: {e}")))?;
+    let keys = split_public_keys(public_key_hex);
+    if keys.is_empty() {
+        return Err(VynmError::Internal(
+            "marketplace public key must be 32 bytes".into(),
+        ));
+    }
+    let mut verifying_keys = Vec::with_capacity(keys.len());
+    for key in keys {
+        let key_bytes = hex_decode(key)?;
+        let key_bytes: [u8; 32] = key_bytes
+            .try_into()
+            .map_err(|_| VynmError::Internal("marketplace public key must be 32 bytes".into()))?;
+        verifying_keys
+            .push(VerifyingKey::from_bytes(&key_bytes).map_err(|e| {
+                VynmError::Internal(format!("invalid marketplace public key: {e}"))
+            })?);
+    }
 
     let sig_bytes = hex_decode(&entry.signature).map_err(|_| {
         VynmError::Verification(format!(
@@ -181,17 +205,20 @@ pub fn verify_entry_signature(
         ))
     })?;
     let signature = Signature::from_bytes(&sig_bytes);
+    let message = signed_message(entry);
 
-    verifying_key
-        .verify_strict(signed_message(entry).as_bytes(), &signature)
-        .map_err(|_| {
-            VynmError::Verification(format!(
-                "Plugin '{}' failed signature verification — the maintainer signature does not \
-                 match the entry (slug/version/sha256/status/archive_url/kernel-compat). \
-                 Aborting — do not proceed.",
-                entry.slug
-            ))
-        })
+    if verifying_keys
+        .iter()
+        .any(|k| k.verify_strict(message.as_bytes(), &signature).is_ok())
+    {
+        return Ok(());
+    }
+    Err(VynmError::Verification(format!(
+        "Plugin '{}' failed signature verification — the maintainer signature does not \
+         match the entry (slug/version/sha256/status/archive_url/kernel-compat). \
+         Aborting — do not proceed.",
+        entry.slug
+    )))
 }
 
 /// §6.3 — per-source cache path `<state_dir>/registry-cache/<stem>.json`,
