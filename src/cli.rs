@@ -1009,7 +1009,10 @@ async fn install_cmd(
         // V-11: exact-version pin — same candidate order as bare slugs
         // (origin first), filtered to the exact version
         Some(ver) => resolve_pinned(ctx, pinned, slug, ver).await?,
-        None => resolve_unpinned(ctx, pinned, slug).await?,
+        None => {
+            let (src, entries) = resolve_unpinned(ctx, pinned, slug).await?;
+            (src, latest_only(&entries, slug))
+        }
     };
 
     println!("resolved from {}", src.name);
@@ -1118,6 +1121,15 @@ fn pick_info_entry<'a>(entries: &'a [RegistryEntry], slug: &str) -> Option<&'a R
         .max_by(|a, b| a.0.cmp(&b.0))
         .map(|(_, e)| e);
     best.or_else(|| matches.first().copied())
+}
+
+/// What an unpinned `install` hands to `install()`: only the entry `info`
+/// and `update` would pick. `install()` takes the first slug match, and a
+/// multi-version document lists the oldest version first.
+fn latest_only(entries: &[RegistryEntry], slug: &str) -> Vec<RegistryEntry> {
+    pick_info_entry(entries, slug)
+        .map(|e| vec![e.clone()])
+        .unwrap_or_default()
 }
 
 fn format_entry_permissions(entry: &RegistryEntry) -> String {
