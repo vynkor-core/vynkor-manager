@@ -89,6 +89,11 @@ struct RawConfig {
     allow_unsigned: Option<bool>,
     #[serde(default)]
     registries: Vec<RawRegistry>,
+    /// kernel HTTP `port`/`tls`: where the install pre-flight finds it
+    #[serde(default)]
+    port: Option<u16>,
+    #[serde(default)]
+    tls: Option<bool>,
 }
 
 /// `public_key` plus `public_keys` as one comma-separated value (the form
@@ -237,6 +242,9 @@ impl Ctx {
         apply_env_overrides(&mut sources);
         if let Some(dir) = &raw.data_dir {
             crate::data_snapshot::set_config_data_dir(dir.clone());
+        }
+        if let Some(url) = crate::installer::kernel_url_from_config(raw.port, raw.tls) {
+            crate::installer::set_config_kernel_url(url);
         }
         Ok(Self {
             plugins_dir: resolve_plugins_dir(config_path, raw.plugins_dir.as_deref()),
