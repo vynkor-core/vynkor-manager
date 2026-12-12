@@ -36,7 +36,7 @@ three repos: two tiny wire releases first (prerequisites), then the port.
   `install_flows_manifest_sandbox_false_through`.
 - **D2 — no install-time compat gate:** the old step-2
   `check_kernel_compatibility(entry, own_version)` is deleted. Instead an
-  advisory pre-flight probes `$VYNM_KERNEL_URL` (default `127.0.0.1:8080`)
+  advisory pre-flight probes `$VYNM_KERNEL_URL`, else the config's `port`/`tls` (default `127.0.0.1:8080`)
   `/health` for the real version: reachable → range checked as a *warning*
   and used for the final manifest validation; unreachable → warn-only note
   ("compat enforced at kernel boot") and `validate_manifest(..., None, ...)`.

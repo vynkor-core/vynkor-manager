@@ -1082,3 +1082,38 @@ async fn direct_http_url_refused_without_allow_unsigned_then_installs_with_it() 
     assert_eq!(rec.sha256, hash);
     mock.assert_async().await;
 }
+
+#[test]
+fn kernel_base_prefers_env_then_config_then_default() {
+    use vynkor_manager::installer::kernel_base;
+    assert_eq!(
+        kernel_base(
+            Some("http://10.0.0.5:9000".into()),
+            Some("http://127.0.0.1:18888")
+        ),
+        "http://10.0.0.5:9000"
+    );
+    assert_eq!(
+        kernel_base(None, Some("http://127.0.0.1:18888")),
+        "http://127.0.0.1:18888"
+    );
+    assert_eq!(
+        kernel_base(Some(String::new()), None),
+        "http://127.0.0.1:8080"
+    );
+    assert_eq!(kernel_base(None, None), "http://127.0.0.1:8080");
+}
+
+#[test]
+fn kernel_url_follows_the_config_port_and_tls() {
+    use vynkor_manager::installer::kernel_url_from_config;
+    assert_eq!(
+        kernel_url_from_config(Some(18888), Some(false)).as_deref(),
+        Some("http://127.0.0.1:18888")
+    );
+    assert_eq!(
+        kernel_url_from_config(Some(8443), Some(true)).as_deref(),
+        Some("https://127.0.0.1:8443")
+    );
+    assert_eq!(kernel_url_from_config(None, Some(true)), None);
+}

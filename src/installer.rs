@@ -103,14 +103,45 @@ pub fn tree_digest(dir: &Path) -> Result<String, VynmError> {
     Ok(hex_encode(&hasher.finalize()))
 }
 
+static CONFIG_KERNEL_URL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Called once by `Ctx::load` with the kernel config's `port`/`tls`, so the
+/// pre-flight reaches the kernel the config describes (an embedded host on a
+/// non-default port, say) instead of assuming 8080.
+pub fn set_config_kernel_url(url: String) {
+    let _ = CONFIG_KERNEL_URL.set(url);
+}
+
+/// The kernel's local base URL for a config `port`/`tls`; `None` without a
+/// port (the default then applies).
+pub fn kernel_url_from_config(port: Option<u16>, tls: Option<bool>) -> Option<String> {
+    let scheme = if tls.unwrap_or(false) {
+        "https"
+    } else {
+        "http"
+    };
+    port.map(|p| format!("{scheme}://127.0.0.1:{p}"))
+}
+
+/// Pre-flight endpoint base: non-empty `$VYNM_KERNEL_URL` > the loaded
+/// config's kernel > `http://127.0.0.1:8080`.
+pub fn kernel_base(env: Option<String>, configured: Option<&str>) -> String {
+    env.filter(|v| !v.is_empty())
+        .or_else(|| configured.map(str::to_string))
+        .unwrap_or_else(|| "http://127.0.0.1:8080".into())
+}
+
 /// D2 pre-flight: ask the local kernel for its version so manifest compat can
 /// be checked advisory-style. The kernel is the compat AUTHORITY — vynm never
 /// guesses from its own package version and never fails the install here.
 /// Returns the kernel version when reachable, else None (range check skipped;
-/// boot-time validation owns it). `$VYNM_KERNEL_URL` overrides the endpoint,
-/// which is the kernel's `/health` route.
+/// boot-time validation owns it). The endpoint is the kernel's `/health`
+/// route at [`kernel_base`].
 async fn preflight_kernel_version(entry: &RegistryEntry) -> Option<Version> {
-    let base = std::env::var("VYNM_KERNEL_URL").unwrap_or_else(|_| "http://127.0.0.1:8080".into());
+    let base = kernel_base(
+        std::env::var("VYNM_KERNEL_URL").ok(),
+        CONFIG_KERNEL_URL.get().map(String::as_str),
+    );
     let url = format!("{base}/health");
     let body = match reqwest::Client::new()
         .get(&url)
