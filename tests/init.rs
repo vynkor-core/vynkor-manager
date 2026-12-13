@@ -43,7 +43,7 @@ fn init_writes_commented_template_exactly_once() {
     assert!(cfg.is_file());
     let body = fs::read_to_string(&cfg).unwrap();
     assert!(body.contains("name: official"));
-    assert!(body.contains("pub-6fd4e146631e43028372c95cbd2b9b42.r2.dev"));
+    assert!(body.contains("https://dl.vynkor.win/registry.json"));
     assert!(
         body.contains("public_key:"),
         "every field documented inline"

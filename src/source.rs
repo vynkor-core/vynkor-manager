@@ -13,9 +13,9 @@
 pub fn official_source() -> RegistrySource {
     RegistrySource {
         name: "official".into(),
-        // cloudflare r2 mirror while the custom domain is pending; swap to
-        // https://plugins.<domain>/registry.json once connected
-        url: "https://pub-6fd4e146631e43028372c95cbd2b9b42.r2.dev/registry.json".into(),
+        // the R2 bucket's custom domain; the old pub-….r2.dev URL still
+        // serves the same bucket, so configs written before keep working
+        url: "https://dl.vynkor.win/registry.json".into(),
         public_key: Some(
             // offline maintainer key; rotate = re-sign entries + ship a new
             // default here. Private half never touches any repo.
