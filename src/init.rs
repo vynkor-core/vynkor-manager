@@ -51,7 +51,7 @@ pub const CONFIG_TEMPLATE: &str = r#"# vynkor shared product config — ONE file
 
 registries:
   - name: official
-    url: https://pub-6fd4e146631e43028372c95cbd2b9b42.r2.dev/registry.json
+    url: https://dl.vynkor.win/registry.json
     public_key: "6ee352d706eaf5b5114a1252fb76bb8a2bfbf177b0e4c8e9c21f73b9019083ee"
     # allow_unsigned: false
     cache_ttl_secs: 3600
