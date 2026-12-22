@@ -123,7 +123,14 @@ pub fn state_dir(tmp_dir: &Path) -> PathBuf {
         .unwrap_or_else(|_| {
             std::env::var("XDG_DATA_HOME")
                 .map(|d| PathBuf::from(d).join("vyn"))
-                .unwrap_or_else(|_| dirs_home(tmp_dir).join(".local").join("share").join("vyn"))
+                .unwrap_or_else(|_| {
+                    let home = dirs_home(tmp_dir);
+                    if cfg!(target_os = "macos") {
+                        home.join("Library/Application Support/vynkor/store")
+                    } else {
+                        home.join(".local/share/vyn")
+                    }
+                })
         })
 }
 
