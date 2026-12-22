@@ -1984,9 +1984,9 @@ dependencies = [
 
 [[package]]
 name = "vynkor-wire"
-version = "0.0.6"
+version = "0.0.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e383c1d651a972825857599870e61926f7161b3f958e76b54880a9a1894bdc9b"
+checksum = "2a31b3887eb0a044de523bbc2c56f9581cfc8b22f68b1566598fd728cfb5968c"
 dependencies = [
  "crc32fast",
  "hkdf",
