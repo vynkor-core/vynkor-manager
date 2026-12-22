@@ -19,6 +19,9 @@ pub fn plugin_dir(tmp_dir: &Path) -> PathBuf {
     std::env::var("VYNM_PLUGIN_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|_| match std::env::var("HOME") {
+            Ok(home) if cfg!(target_os = "macos") => {
+                PathBuf::from(home).join("Library/Application Support/vynkor/plugins")
+            }
             Ok(home) => PathBuf::from(home).join(".local/lib/vyn/plugins"),
             Err(_) => tmp_dir.join("plugins"),
         })
