@@ -385,6 +385,12 @@ fn commit_staged(
         )));
     }
 
+    #[cfg(target_os = "macos")]
+    if let Err(error) = crate::native_package::verify(&extract_dir.join(&manifest.binary)) {
+        let _ = fs::remove_dir_all(stage_dir);
+        return Err(error);
+    }
+
     // Step 8 — V-10 confirmation gate: everything below this line is
     // user-visible (dest swap, ledger record; drop-in is caller-side), so the
     // operator's consent lands here, after validation but before any rename.
@@ -659,6 +665,8 @@ pub fn skip_reinstall(
         vynkor_wire::manifest::default_resolver,
     )
     .ok()?;
+    #[cfg(target_os = "macos")]
+    crate::native_package::verify(&dest.join(&manifest.binary)).ok()?;
     // V-13 — repair path stays honest: re-digest the tree that is actually
     // on disk and refresh the record, so `verify` never blesses a stale
     // baseline after a same-version reinstall repaired the dir.
