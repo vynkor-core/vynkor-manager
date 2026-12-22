@@ -40,9 +40,14 @@ pub fn default_data_dir() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("XDG_DATA_HOME").filter(|d| !d.is_empty()) {
         return Some(PathBuf::from(dir).join("vyn").join("data"));
     }
-    std::env::var_os("HOME")
-        .filter(|h| !h.is_empty())
-        .map(|h| PathBuf::from(h).join(".local/share/vyn/data"))
+    std::env::var_os("HOME").filter(|h| !h.is_empty()).map(|h| {
+        let home = PathBuf::from(h);
+        if cfg!(target_os = "macos") {
+            home.join("Library/Application Support/vynkor/data")
+        } else {
+            home.join(".local/share/vyn/data")
+        }
+    })
 }
 
 /// The kernel data dir snapshots read and restore, or `None` = off.
