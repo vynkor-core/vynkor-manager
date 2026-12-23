@@ -284,6 +284,8 @@ fn version_pin_on_archive_is_a_hard_error() {
 
 fn entry(slug: &str, version: &str, status: &str) -> crate::registry::RegistryEntry {
     crate::registry::RegistryEntry {
+        category: String::new(),
+        tags: Vec::new(),
         id: slug.into(),
         slug: slug.into(),
         name: format!("the {slug} plugin"),
@@ -410,4 +412,36 @@ fn completions_generate_for_all_contract_shells() {
             "{shell:?} script must name the binary"
         );
     }
+}
+
+#[test]
+fn unpinned_install_gets_only_the_latest_version() {
+    // registry documents list versions oldest first; install() takes the
+    // first slug match, so the unpinned path must narrow to the latest
+    let doc = vec![
+        entry("notes", "0.1.0", "stable"),
+        entry("notes", "0.2.1", "stable"),
+        entry("notes", "0.2.2", "stable"),
+        entry("other", "5.0.0", "stable"),
+    ];
+    let narrowed = super::latest_only(&doc, "notes");
+    assert_eq!(narrowed.len(), 1);
+    assert_eq!(narrowed[0].version, "0.2.2");
+    assert!(super::latest_only(&doc, "missing").is_empty());
+}
+
+// FND-06: `public_keys:` merges with `public_key:` into one trusted list.
+#[test]
+fn registry_public_keys_list_merges_with_single_key() {
+    let raw: super::RawConfig = serde_yaml::from_str(
+        "registries:\n\
+         - name: a\n  url: https://a/registry.json\n  public_key: k1\n  public_keys: [k2, k3]\n\
+         - name: b\n  url: https://b/registry.json\n  public_keys: [k4]\n\
+         - name: c\n  url: https://c/registry.json\n  public_keys: []\n",
+    )
+    .unwrap();
+    let s = super::build_sources(&raw).unwrap();
+    assert_eq!(s[0].public_key.as_deref(), Some("k1,k2,k3"));
+    assert_eq!(s[1].public_key.as_deref(), Some("k4"));
+    assert_eq!(s[2].public_key, None);
 }

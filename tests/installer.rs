@@ -38,6 +38,8 @@ fn hex_encode(bytes: &[u8]) -> String {
 
 fn make_entry(slug: &str, min: &str, max: &str) -> RegistryEntry {
     RegistryEntry {
+        category: String::new(),
+        tags: Vec::new(),
         id: "001".into(),
         slug: slug.into(),
         name: slug.into(),
@@ -551,7 +553,10 @@ async fn disable_enable_cycle_after_real_install() {
         binary_path: &plugin_dir(tmp).join("cycler/cycler"),
         sandbox: true,
     };
-    assert!(vynkor_manager::dropin::write_plugin_config(&plugins_d, &params).unwrap());
+    assert!(matches!(
+        vynkor_manager::dropin::write_plugin_config(&plugins_d, &params).unwrap(),
+        vynkor_manager::dropin::DropinWrite::Written(_)
+    ));
 
     assert_eq!(
         disable_plugin_config(&plugins_d, &installed.slug).unwrap(),
@@ -575,7 +580,7 @@ fn make_zip_raw(dest: &Path, entries: &[(&str, &[u8], Option<u32>)]) {
     for (name, data, mode) in entries {
         // zip 2.x: writer-side permissions are unix_permissions()
         use zip::write::{ExtendedFileOptions, FileOptions};
-        let mut opts: FileOptions<'_, ExtendedFileOptions> =
+        let mut opts: FileOptions<'_, '_, ExtendedFileOptions> =
             FileOptions::default().compression_method(zip::CompressionMethod::Stored);
         if let Some(m) = mode {
             opts = opts.unix_permissions(*m);
@@ -927,7 +932,10 @@ async fn archive_local_zip_happy_path() {
         binary_path: &installed.binary_path,
         sandbox: true,
     };
-    assert!(vynkor_manager::dropin::write_plugin_config(&tmp.join("plugins.d"), &params).unwrap());
+    assert!(matches!(
+        vynkor_manager::dropin::write_plugin_config(&tmp.join("plugins.d"), &params).unwrap(),
+        vynkor_manager::dropin::DropinWrite::Written(_)
+    ));
     assert!(tmp.join("plugins.d").join("local-dev.yaml").exists());
 }
 
@@ -1073,4 +1081,108 @@ async fn direct_http_url_refused_without_allow_unsigned_then_installs_with_it() 
     assert_eq!(rec.source, "local");
     assert_eq!(rec.sha256, hash);
     mock.assert_async().await;
+}
+
+#[test]
+fn kernel_base_prefers_env_then_config_then_default() {
+    use vynkor_manager::installer::kernel_base;
+    assert_eq!(
+        kernel_base(
+            Some("http://10.0.0.5:9000".into()),
+            Some("http://127.0.0.1:18888")
+        ),
+        "http://10.0.0.5:9000"
+    );
+    assert_eq!(
+        kernel_base(None, Some("http://127.0.0.1:18888")),
+        "http://127.0.0.1:18888"
+    );
+    assert_eq!(
+        kernel_base(Some(String::new()), None),
+        "http://127.0.0.1:8080"
+    );
+    assert_eq!(kernel_base(None, None), "http://127.0.0.1:8080");
+}
+
+#[test]
+fn kernel_url_follows_the_config_port_and_tls() {
+    use vynkor_manager::installer::kernel_url_from_config;
+    assert_eq!(
+        kernel_url_from_config(Some(18888), Some(false)).as_deref(),
+        Some("http://127.0.0.1:18888")
+    );
+    assert_eq!(
+        kernel_url_from_config(Some(8443), Some(true)).as_deref(),
+        Some("https://127.0.0.1:8443")
+    );
+    assert_eq!(kernel_url_from_config(None, Some(true)), None);
+}
+
+/// The id names directories under the plugin dir before anything is validated: one with a path
+/// in it must be refused before any of them is touched.
+#[tokio::test]
+async fn archive_plugin_id_with_a_path_is_refused_before_touching_the_disk() {
+    let sandbox = Sandbox::new();
+    let tmp = sandbox.dir.path();
+    let base = plugin_dir(tmp);
+    // `.install-tmp-x/../victim` is `<plugin dir>/victim`
+    let victim = base.join("victim");
+    fs::create_dir_all(&victim).unwrap();
+    fs::create_dir_all(base.join(".install-tmp-x")).unwrap();
+    fs::write(victim.join("file.txt"), "precious").unwrap();
+    make_zip_raw(
+        &tmp.join("evil.zip"),
+        &[(
+            "plugin.json",
+            br#"{"plugin_id":"x/../victim","version":"1.0.0"}"# as &[u8],
+            None,
+        )],
+    );
+
+    let err = install_archive(
+        &ArchiveOrigin::LocalPath(tmp.join("evil.zip")),
+        tmp,
+        MAX_ARCHIVE,
+        MAX_EXTRACTED,
+        MAX_ENTRIES,
+        false,
+        |_| panic!("gate must not fire for an invalid id"),
+    )
+    .await
+    .unwrap_err();
+
+    assert_eq!(
+        fs::read_to_string(victim.join("file.txt")).unwrap(),
+        "precious"
+    );
+    assert!(err.to_string().contains("plugin id"), "{err}");
+}
+
+/// Same for a slug from a registry: staging is cleared before the entry's
+/// signature is checked, so a tampered registry must not choose the path.
+#[tokio::test]
+async fn registry_slug_with_a_path_is_refused_before_touching_the_disk() {
+    let sandbox = Sandbox::new();
+    let tmp = sandbox.dir.path();
+    let base = plugin_dir(tmp);
+    let victim = base.join("victim");
+    fs::create_dir_all(&victim).unwrap();
+    fs::create_dir_all(base.join(".install-tmp-x")).unwrap();
+    fs::write(victim.join("file.txt"), "precious").unwrap();
+
+    let err = install(
+        &[make_entry("x/../victim", "0.1.0", "*")],
+        "001",
+        &test_source("https://registry.example", None),
+        tmp,
+        MAX_ARCHIVE,
+        MAX_EXTRACTED,
+        MAX_ENTRIES,
+        |_| panic!("gate must not fire for an invalid slug"),
+    )
+    .await
+    .unwrap_err();
+
+    assert!(victim.join("file.txt").exists(), "deleted; {err}");
+    assert!(err.to_string().contains("plugin id"), "{err}");
 }

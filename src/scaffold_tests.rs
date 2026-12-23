@@ -19,6 +19,7 @@ fn scaffold_creates_all_files_with_name_substituted() {
         "src/main.rs",
         ".gitignore",
         "README.md",
+        ".github/workflows/ci.yml",
     ] {
         assert!(root.join(rel).exists(), "missing {rel}");
     }
@@ -27,10 +28,9 @@ fn scaffold_creates_all_files_with_name_substituted() {
     assert!(manifest.contains("\"binary\": \"weather-bot\""));
     let cargo = fs::read_to_string(root.join("Cargo.toml")).unwrap();
     assert!(cargo.contains("name = \"weather-bot\""));
-    assert!(cargo.contains("vynkor-sdk = \"0.0.3\""));
+    assert!(cargo.contains("vynkor-sdk = \"0.0.5\""));
     let main = fs::read_to_string(root.join("src/main.rs")).unwrap();
-    assert!(main.contains("\"weather-bot\""));
-    assert!(main.contains("hello from weather-bot"));
+    assert!(main.contains(r#"const PLUGIN_ID: &str = "weather-bot";"#));
     // no placeholder survives anywhere
     for rel in ["plugin.json", "Cargo.toml", "src/main.rs", "README.md"] {
         let text = fs::read_to_string(root.join(rel)).unwrap();
@@ -44,6 +44,19 @@ fn invalid_name_rejected() {
     let err = scaffold(dir.path(), "../evil", false).unwrap_err();
     assert!(matches!(err, VynmError::InvalidInput(_)));
     assert!(!dir.path().join("../evil").exists());
+}
+
+/// The kernel rejects ids over 32 bytes and "kernel" at registration, so
+/// scaffolding one would produce a plugin that never registers.
+#[test]
+fn names_the_kernel_would_reject_are_refused() {
+    let dir = tmp_base();
+    for name in ["a".repeat(33), "kernel".to_string()] {
+        let err = scaffold(dir.path(), &name, false).unwrap_err();
+        assert!(matches!(err, VynmError::InvalidInput(_)), "{name}");
+        assert!(!dir.path().join(&name).exists());
+    }
+    scaffold(dir.path(), &"a".repeat(32), false).unwrap();
 }
 
 #[test]
@@ -66,8 +79,31 @@ fn force_overwrites_existing_files() {
         .contains("# demo"));
 }
 
-/// Full acceptance: the scaffold must compile against the published
-/// vynkor-sdk 0.0.3. Needs crates.io network access.
+/// The scaffolded plugin.json must pass the same validation `vynm install`
+/// applies, and its actions must parse.
+#[test]
+fn scaffold_manifest_passes_install_validation() {
+    let dir = tmp_base();
+    scaffold(dir.path(), "demo", false).unwrap();
+    let manifest = vynkor_wire::manifest::validate_manifest(
+        &dir.path().join("demo/plugin.json"),
+        None,
+        vynkor_wire::manifest::default_resolver,
+    )
+    .unwrap();
+    assert_eq!(manifest.plugin_id, "demo");
+    assert_eq!(manifest.files, ["demo", "plugin.json"]);
+    let actions: Vec<&str> = manifest
+        .actions
+        .iter()
+        .flatten()
+        .map(|a| a.name())
+        .collect();
+    assert_eq!(actions, ["hello"]);
+}
+
+/// Full acceptance: the scaffold must compile and pass its own tests against
+/// the published vynkor-sdk. Needs crates.io network access.
 #[test]
 #[ignore = "requires crates.io network access — run locally with `cargo test -- --ignored`"]
 fn scaffolded_plugin_compiles_against_published_sdk() {
@@ -75,9 +111,12 @@ fn scaffolded_plugin_compiles_against_published_sdk() {
     scaffold(dir.path(), "compile-check", false).unwrap();
     let root = dir.path().join("compile-check");
     let status = std::process::Command::new("cargo")
-        .args(["build"])
+        .args(["test"])
         .current_dir(&root)
         .status()
         .expect("spawn cargo");
-    assert!(status.success(), "scaffolded plugin failed to build");
+    assert!(
+        status.success(),
+        "scaffolded plugin failed to build or test"
+    );
 }

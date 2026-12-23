@@ -1,5 +1,8 @@
 # vynkor-manager
 
+[![crates.io](https://img.shields.io/crates/v/vynkor-manager.svg)](https://crates.io/crates/vynkor-manager)
+[![CI](https://github.com/vynkor-core/vynkor-manager/actions/workflows/ci.yml/badge.svg)](https://github.com/vynkor-core/vynkor-manager/actions/workflows/ci.yml)
+
 Plugin marketplace manager for [vynkor](https://github.com/vynkor-core/vynkor).
 The binary is **`vynm`**: it installs, updates, and manages kernel plugins from
 registries.
@@ -7,8 +10,17 @@ registries.
 ## Install
 
 ```bash
-cargo install vynkor-manager   # provides `vynm`
+# prebuilt static binary (Linux x86_64/aarch64) together with the kernel,
+# sha256-verified, into ~/.local/bin:
+curl -fsSL https://github.com/vynkor-core/vynkor/releases/latest/download/install.sh | bash
+
+# or from source (needs protoc):
+cargo install --git https://github.com/vynkor-core/vynkor-manager vynkor-manager
 ```
+
+Releases are tag-driven (`git tag vX.Y.Z`, see `.github/workflows/release.yml`)
+and ship `vynm-<target>.tar.gz` + `SHA256SUMS` with a build-provenance
+attestation.
 
 On first use vynm creates `~/.config/vyn/config.yaml` with the official
 plugin registry pre-filled and every field documented inline — that file is
@@ -35,9 +47,15 @@ demand.
   `registry.json` upsert.
 - `rollback` / `bundle` — restore the previous installed version kept by the
   last update, and move plugins between machines as one offline archive.
+  An update also copies the plugin's data (`<data_dir>/plugins/<slug>` and
+  its `database` namespace `<data_dir>/plugins/database/<slug>.db*`) to
+  `<slug>.prev.data`; `rollback` swaps it back, so the old binary never
+  reads data the new one migrated. `data_dir` comes from the kernel config
+  (default `~/.local/share/vyn/data`). Update an idle plugin: the copy is
+  taken while the kernel runs.
 
 Env overrides follow the manager namespace: `VYNM_STATE_DIR`,
-`VYNM_PLUGIN_DIR`.
+`VYNM_PLUGIN_DIR`, `VYNM_DATA_DIR`.
 
 ## Dependency direction
 
@@ -52,12 +70,14 @@ vynm — drop-ins are just files.
 
 ```text
 vynm install <target> [--source N] [-y] [--allow-unsigned] [--dry-run]
+vynm install --dev <build-dir> [-y] [--dry-run]
 vynm search <query> [--source N] [--json]
 vynm info <target> [--source N] [--json]
 vynm list [--source N] [--json]
 vynm outdated [--json]
 vynm update [slug] [--force] [-y] [--dry-run]
 vynm verify [slug]
+vynm adopt <slug>... [--force]
 vynm rollback <slug>
 vynm remove|enable|disable <slug>
 vynm bundle export [slugs...] [--out F] [--force]
@@ -74,6 +94,33 @@ guarantee. `--dry-run` resolves and prints the plan (permissions included)
 but writes nothing. `bundle` moves installed plugins to air-gapped machines;
 import verifies every tree digest against the bundled ledger before
 committing anything.
+
+`adopt` takes plugins you put in the plugin dir by hand (a local build, a
+copied tree) into the ledger as `dev` installs: `verify` reports them as
+`DEV` (or `DEV (changed since adopt)`) instead of `TAMPERED`, and `update`
+never replaces them. Re-run it after a rebuild to re-baseline; `--force`
+re-records a store install whose tree you rebuilt. `vynm install <slug>`
+over a dev install hands it back to the store.
+
+`install --dev <dir>` installs a local build (a dir with `plugin.json` and
+the built binary, the layout `vynm package` takes) through the same pipeline
+as an archive install: manifest check, permission prompt, swap with the
+previous tree kept for `rollback`, drop-in config. The ledger records it as
+`dev` with the build dir as its source, so `verify` shows `DEV` and `update`
+skips it. Only the files the manifest lists (or the binary and
+`plugin.json`) are copied.
+
+Plugin ids follow the kernel's registration rule everywhere `vynm` takes
+one (`new`, `package`, and `plugin.json` on `install`): at most 32 bytes
+(the frame target width), ASCII letters, digits, `.`, `-`, `_`, and not
+`kernel`.
+
+### Starting a plugin
+
+`vynm new <name>` scaffolds a Rust plugin: `plugin.json`, `Cargo.toml`
+(published `vynkor-sdk`), `src/main.rs` with one `hello` action and its unit
+tests, a GitHub Actions workflow (fmt, clippy, test, release build), and a
+README with the local-install and `vynm package` steps.
 
 ### Exit codes — scripting contract
 

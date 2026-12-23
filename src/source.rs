@@ -10,12 +10,27 @@
 /// official registry URL live HERE and nowhere else — no other compiled-in
 /// URL or key may exist in this crate (CI/test-enforced). An operator config
 /// overrides any field by constructing a different source.
+fn official_endpoint(os: &str, arch: &str) -> (&'static str, &'static str) {
+    match (os, arch) {
+        ("macos", "aarch64") => (
+            "official-macos-aarch64",
+            "https://dl.vynkor.win/macos/aarch64/registry.json",
+        ),
+        ("macos", "x86_64") => (
+            "official-macos-x86_64",
+            "https://dl.vynkor.win/macos/x86_64/registry.json",
+        ),
+        _ => ("official", "https://dl.vynkor.win/registry.json"),
+    }
+}
+
 pub fn official_source() -> RegistrySource {
+    let (name, url) = official_endpoint(std::env::consts::OS, std::env::consts::ARCH);
     RegistrySource {
-        name: "official".into(),
-        // cloudflare r2 mirror while the custom domain is pending; swap to
-        // https://plugins.<domain>/registry.json once connected
-        url: "https://pub-6fd4e146631e43028372c95cbd2b9b42.r2.dev/registry.json".into(),
+        name: name.into(),
+        // the R2 bucket's custom domain; the old pub-….r2.dev URL still
+        // serves the same bucket, so configs written before keep working
+        url: url.into(),
         public_key: Some(
             // offline maintainer key; rotate = re-sign entries + ship a new
             // default here. Private half never touches any repo.
@@ -47,4 +62,15 @@ impl Default for RegistrySource {
     fn default() -> Self {
         official_source()
     }
+}
+
+#[test]
+fn official_mac_registries_have_distinct_cache_and_ledger_names() {
+    let linux = official_endpoint("linux", "x86_64");
+    let arm = official_endpoint("macos", "aarch64");
+    let intel = official_endpoint("macos", "x86_64");
+    assert!(arm.1.ends_with("/macos/aarch64/registry.json"));
+    assert!(intel.1.ends_with("/macos/x86_64/registry.json"));
+    assert_ne!(arm.0, intel.0);
+    assert_ne!(arm.0, linux.0);
 }

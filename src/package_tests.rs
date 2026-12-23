@@ -90,7 +90,7 @@ fn packages_dist_layout_and_upserts_signed_entry() {
     // the zip carries FLAT entries (basename only) and unpacks to a valid tree
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(fs::read(&archive).unwrap())).unwrap();
     let mut names: Vec<String> = (0..zip.len())
-        .map(|i| zip.by_index(i).unwrap().name().to_string())
+        .map(|i| zip.by_index(i).unwrap().name().unwrap().to_string())
         .collect();
     names.sort();
     assert_eq!(names, vec!["demo", "plugin.json"]);
@@ -208,6 +208,17 @@ fn files_allowlist_must_cover_binary_and_plugin_json() {
 }
 
 #[test]
+fn plugin_id_the_kernel_would_reject_is_refused() {
+    let tmp = tempdir().unwrap();
+    let long = "a".repeat(33);
+    let plugin_dir = tmp.path().join(&long);
+    write_plugin_dir(&plugin_dir, &long, "0.1.0", "");
+    let err = run(opts(&plugin_dir, tmp.path(), None, "Long")).unwrap_err();
+    assert!(err.to_string().contains("max 32"), "{err}");
+    assert!(!tmp.path().join("dist").exists());
+}
+
+#[test]
 fn files_allowlist_packages_declared_set_flat() {
     let tmp = tempdir().unwrap();
     let plugin_dir = tmp.path().join("full");
@@ -224,7 +235,7 @@ fn files_allowlist_packages_declared_set_flat() {
     let archive = tmp.path().join("dist/full/versions/0.2.0/full-0.2.0.zip");
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(fs::read(archive).unwrap())).unwrap();
     let mut names: Vec<String> = (0..zip.len())
-        .map(|i| zip.by_index(i).unwrap().name().to_string())
+        .map(|i| zip.by_index(i).unwrap().name().unwrap().to_string())
         .collect();
     names.sort();
     assert_eq!(names, vec!["full", "plugin.json", "readme.txt"]);
@@ -297,7 +308,7 @@ fn src_zip_carries_prefixed_sources_when_cargo_present() {
     assert!(src_zip.is_file());
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(fs::read(src_zip).unwrap())).unwrap();
     let mut names: Vec<String> = (0..zip.len())
-        .map(|i| zip.by_index(i).unwrap().name().to_string())
+        .map(|i| zip.by_index(i).unwrap().name().unwrap().to_string())
         .collect();
     names.sort();
     assert_eq!(

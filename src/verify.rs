@@ -8,7 +8,7 @@ use std::path::Path;
 use crate::dropin::plugin_dir;
 use crate::error::VynmError;
 use crate::installer::tree_digest;
-use crate::state::{load_state, InstalledEntry};
+use crate::state::{load_state, InstalledEntry, DEV_SOURCE};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum VerifyStatus {
@@ -20,6 +20,11 @@ pub enum VerifyStatus {
     Missing(String),
     /// pre-v3 ledger entry — no digest was ever recorded for this install
     UnknownBaseline,
+    /// FND-05 dev install (`vynm adopt`): reported, never a failure.
+    /// `changed` = the tree differs from the digest recorded at adopt time.
+    Dev {
+        changed: bool,
+    },
 }
 
 pub struct EntryReport {
@@ -35,6 +40,10 @@ pub fn verify_entry(entry: &InstalledEntry, plugin_base: &Path) -> VerifyStatus 
     let dir = plugin_base.join(&entry.slug);
     if !dir.is_dir() {
         return VerifyStatus::Missing(dir.display().to_string());
+    }
+    if entry.source == DEV_SOURCE {
+        let changed = tree_digest(&dir).map_or(true, |actual| actual != *expected);
+        return VerifyStatus::Dev { changed };
     }
     match tree_digest(&dir) {
         // unreadable mid-walk counts as tampering: the tree cannot be proven
@@ -60,6 +69,10 @@ fn label(status: &VerifyStatus) -> String {
         VerifyStatus::Missing(dir) => format!("MISSING ({dir})"),
         VerifyStatus::UnknownBaseline => {
             "UNKNOWN BASELINE (pre-v3 install — reinstall to enable verification)".into()
+        }
+        VerifyStatus::Dev { changed: false } => "DEV".into(),
+        VerifyStatus::Dev { changed: true } => {
+            "DEV (changed since adopt — `vynm adopt <slug>` re-baselines)".into()
         }
     }
 }
@@ -122,7 +135,13 @@ pub fn verify_cmd(tmp_dir: &Path, slug: Option<&str>) -> Result<(), VynmError> {
         .iter()
         .filter(|r| r.status == VerifyStatus::UnknownBaseline)
         .count();
-    println!("{ok} ok, {tampered} tampered, {missing} missing, {unknown} unknown baseline");
+    let dev = reports
+        .iter()
+        .filter(|r| matches!(r.status, VerifyStatus::Dev { .. }))
+        .count();
+    println!(
+        "{ok} ok, {tampered} tampered, {missing} missing, {unknown} unknown baseline, {dev} dev"
+    );
 
     if tampered > 0 {
         Err(VynmError::Verification(format!(

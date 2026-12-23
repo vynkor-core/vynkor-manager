@@ -36,7 +36,7 @@ use crate::registry::{hex_encode, verify_entry_signature, RegistryEntry};
 use crate::sign;
 use crate::source::official_source;
 use crate::state::format_ts;
-use crate::validate::validate_identifier;
+use crate::validate::validate_plugin_id;
 use vynkor_wire::manifest::{default_resolver, validate_manifest, InstallManifest};
 
 /// Everything `vynm package` needs. Display metadata (name/description/
@@ -76,7 +76,7 @@ fn sha256_file(path: &Path) -> Result<String, VynmError> {
 /// package.sh); otherwise the legacy pair `[binary, plugin.json]`.
 /// Archive entries are FLAT (basename only) — `zip -j` parity with
 /// package.sh and with what `extract_zip` expects at extraction root.
-fn collect_archive_files(
+pub(crate) fn collect_archive_files(
     dir: &Path,
     manifest: &InstallManifest,
 ) -> Result<Vec<(String, PathBuf)>, VynmError> {
@@ -160,7 +160,7 @@ fn collect_src_files(dir: &Path, slug: &str) -> Result<Vec<(String, PathBuf)>, V
     Ok(out)
 }
 
-fn write_zip(files: &[(String, PathBuf)], dest: &Path) -> Result<(), VynmError> {
+pub(crate) fn write_zip(files: &[(String, PathBuf)], dest: &Path) -> Result<(), VynmError> {
     let file = fs::File::create(dest).map_err(VynmError::Io)?;
     let mut zip = ZipWriter::new(file);
     let base_opts =
@@ -350,7 +350,7 @@ pub fn run(opts: PackageOpts<'_>) -> Result<(), VynmError> {
         .map_err(|e| VynmError::InvalidInput(format!("invalid plugin.json: {e}")))?;
 
     let slug = manifest.plugin_id.clone();
-    validate_identifier(&slug, 64).map_err(|e| {
+    validate_plugin_id(&slug).map_err(|e| {
         VynmError::InvalidInput(format!("invalid plugin_id '{slug}' in manifest: {e}"))
     })?;
     let version = manifest.version.clone();
@@ -429,7 +429,8 @@ pub fn run(opts: PackageOpts<'_>) -> Result<(), VynmError> {
             entry.signature = signature.clone();
             let derived_pk = hex_encode(&key.verifying_key().to_bytes());
             verify_entry_signature(&entry, &derived_pk)?;
-            if official_source().public_key.as_deref() != Some(derived_pk.as_str()) {
+            let pinned = official_source().public_key.unwrap_or_default();
+            if !crate::registry::split_public_keys(&pinned).contains(&derived_pk.as_str()) {
                 eprintln!(
                     "warning: signing key public key {derived_pk} does not match the \
                      pinned maintainer public key — `vynm install` will reject this \

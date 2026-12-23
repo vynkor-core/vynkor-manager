@@ -33,6 +33,14 @@ pub struct InstalledPlugin {
     pub sandbox_hint: bool,
 }
 
+/// An id from an archive or a registry names directories that are removed and
+/// renamed before the manifest or the signature is checked, so it must not be
+/// a path.
+fn ensure_names_a_dir(slug: &str) -> Result<(), VynmError> {
+    crate::validate::validate_plugin_id(slug)
+        .map_err(|e| VynmError::InvalidInput(format!("invalid plugin id '{slug}': {e}")))
+}
+
 /// Staging directory for an in-progress install. Deliberately placed inside
 /// `plugin_dir()` rather than `/tmp` — the final install step atomically
 /// renames this directory into place, and `fs::rename` fails with EXDEV when
@@ -103,14 +111,45 @@ pub fn tree_digest(dir: &Path) -> Result<String, VynmError> {
     Ok(hex_encode(&hasher.finalize()))
 }
 
+static CONFIG_KERNEL_URL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Called once by `Ctx::load` with the kernel config's `port`/`tls`, so the
+/// pre-flight reaches the kernel the config describes (an embedded host on a
+/// non-default port, say) instead of assuming 8080.
+pub fn set_config_kernel_url(url: String) {
+    let _ = CONFIG_KERNEL_URL.set(url);
+}
+
+/// The kernel's local base URL for a config `port`/`tls`; `None` without a
+/// port (the default then applies).
+pub fn kernel_url_from_config(port: Option<u16>, tls: Option<bool>) -> Option<String> {
+    let scheme = if tls.unwrap_or(false) {
+        "https"
+    } else {
+        "http"
+    };
+    port.map(|p| format!("{scheme}://127.0.0.1:{p}"))
+}
+
+/// Pre-flight endpoint base: non-empty `$VYNM_KERNEL_URL` > the loaded
+/// config's kernel > `http://127.0.0.1:8080`.
+pub fn kernel_base(env: Option<String>, configured: Option<&str>) -> String {
+    env.filter(|v| !v.is_empty())
+        .or_else(|| configured.map(str::to_string))
+        .unwrap_or_else(|| "http://127.0.0.1:8080".into())
+}
+
 /// D2 pre-flight: ask the local kernel for its version so manifest compat can
 /// be checked advisory-style. The kernel is the compat AUTHORITY — vynm never
 /// guesses from its own package version and never fails the install here.
 /// Returns the kernel version when reachable, else None (range check skipped;
-/// boot-time validation owns it). `$VYNM_KERNEL_URL` overrides the endpoint,
-/// which is the kernel's `/health` route.
+/// boot-time validation owns it). The endpoint is the kernel's `/health`
+/// route at [`kernel_base`].
 async fn preflight_kernel_version(entry: &RegistryEntry) -> Option<Version> {
-    let base = std::env::var("VYNM_KERNEL_URL").unwrap_or_else(|_| "http://127.0.0.1:8080".into());
+    let base = kernel_base(
+        std::env::var("VYNM_KERNEL_URL").ok(),
+        CONFIG_KERNEL_URL.get().map(String::as_str),
+    );
     let url = format!("{base}/health");
     let body = match reqwest::Client::new()
         .get(&url)
@@ -181,6 +220,8 @@ pub async fn install(
                 "Plugin '{target}' not found. Run 'vynm search <query>' to browse."
             ))
         })?;
+
+    ensure_names_a_dir(&entry.slug)?;
 
     // R10-03 — a revoked entry is never installable, whether it came from a
     // fresh fetch or the stale cache: revocation outlives the cache TTL.
@@ -344,6 +385,21 @@ fn commit_staged(
             return Err(VynmError::Internal(e.to_string()));
         }
     };
+    // the kernel would refuse this id at registration; fail the install
+    // instead of leaving a plugin that restarts forever
+    if let Err(e) = crate::validate::validate_plugin_id(&manifest.plugin_id) {
+        let _ = fs::remove_dir_all(stage_dir);
+        return Err(VynmError::InvalidInput(format!(
+            "invalid plugin_id '{}' in plugin.json: {e}",
+            manifest.plugin_id
+        )));
+    }
+
+    #[cfg(target_os = "macos")]
+    if let Err(error) = crate::native_package::verify(&extract_dir.join(&manifest.binary)) {
+        let _ = fs::remove_dir_all(stage_dir);
+        return Err(error);
+    }
 
     // Step 8 — V-10 confirmation gate: everything below this line is
     // user-visible (dest swap, ledger record; drop-in is caller-side), so the
@@ -403,6 +459,9 @@ fn commit_staged(
         if prev_dir.exists() {
             let _ = fs::remove_dir_all(&prev_dir);
         }
+        // FND-07: the data goes with the demoted tree, so a rollback can
+        // restore both. Best effort: never fails the install.
+        crate::data_snapshot::snapshot_before_install(&plugin_base, slug);
         if let Err(e) = fs::rename(&dest, &bak) {
             let _ = fs::remove_dir_all(stage_dir);
             return Err(VynmError::Io(e));
@@ -562,6 +621,7 @@ pub async fn install_archive(
     // extracting. Unparsable manifests still stage (under a neutral name) so
     // validate_manifest produces the canonical refusal and cleanup erases it.
     let slug = peek_plugin_id(&bytes).unwrap_or_else(|| "archive".to_string());
+    ensure_names_a_dir(&slug)?;
 
     let plugin_base = plugin_dir(tmp_dir);
     let stage_dir = tmp_install_dir(&plugin_base, &slug);
@@ -616,6 +676,8 @@ pub fn skip_reinstall(
         vynkor_wire::manifest::default_resolver,
     )
     .ok()?;
+    #[cfg(target_os = "macos")]
+    crate::native_package::verify(&dest.join(&manifest.binary)).ok()?;
     // V-13 — repair path stays honest: re-digest the tree that is actually
     // on disk and refresh the record, so `verify` never blesses a stale
     // baseline after a same-version reinstall repaired the dir.
@@ -772,7 +834,10 @@ pub fn extract_zip(
         let mut entry = zip
             .by_index(i)
             .map_err(|e| VynmError::Internal(format!("read zip entry: {e}")))?;
-        let name = entry.name().to_owned();
+        let name = entry
+            .name()
+            .map_err(|e| VynmError::Internal(format!("read zip entry name: {e}")))?
+            .into_owned();
 
         // Reject absolute paths, ".." components, and Windows prefix/root components.
         let candidate = Path::new(&name);

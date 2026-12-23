@@ -4,6 +4,8 @@ use crate::state::{InstalledEntry, InstalledState};
 
 fn make_entry(min: &str, max: &str) -> RegistryEntry {
     RegistryEntry {
+        category: String::new(),
+        tags: Vec::new(),
         id: "001".into(),
         slug: "stt-whisper".into(),
         name: "Whisper STT".into(),
@@ -454,6 +456,8 @@ fn v2_map_form_parses_flattens_and_folds_revoked_list() {
         "description": "chat",
         "permissions": [],
         "status": "beta",
+        "category": "ai",
+        "tags": ["llm", "chat"],
         "source_url": "https://example.com/ai-src.zip",
         "versions": {
           "0.1.0": {
@@ -487,11 +491,14 @@ fn v2_map_form_parses_flattens_and_folds_revoked_list() {
     assert_eq!(ai.status, "beta");
     assert_eq!(ai.archive_url, "https://example.com/ai.zip");
     assert_eq!(ai.max_kernel_version, "*");
+    assert_eq!(ai.category, "ai");
+    assert_eq!(ai.tags, ["llm", "chat"]);
     assert!(!ai.is_revoked());
 
     let evil = parsed.entries.iter().find(|e| e.slug == "evil").unwrap();
     assert_eq!(evil.version, "1.0.0");
     assert_eq!(evil.id, "evil", "id falls back to the slug");
+    assert!(evil.category.is_empty() && evil.tags.is_empty());
     assert!(
         evil.is_revoked(),
         "document-level revoked list folds into entry status"
@@ -554,6 +561,8 @@ fn empty_status_normalizes_to_stable() {
 #[test]
 fn resolves_relative_archive_urls_against_base_url() {
     let mut entries = vec![RegistryEntry {
+        category: String::new(),
+        tags: Vec::new(),
         archive_url: "dist/ai/versions/0.1.0/ai-0.1.0.zip".into(),
         ..make_entry("0.1.0", "*")
     }];
@@ -570,6 +579,8 @@ fn resolves_relative_archive_urls_against_base_url() {
 #[test]
 fn resolves_relative_archive_urls_against_trailing_slash_base() {
     let mut entries = vec![RegistryEntry {
+        category: String::new(),
+        tags: Vec::new(),
         archive_url: "ai.zip".into(),
         ..make_entry("0.1.0", "*")
     }];
@@ -583,6 +594,8 @@ fn resolves_relative_archive_urls_against_trailing_slash_base() {
 #[test]
 fn leaves_absolute_archive_urls_untouched() {
     let mut entries = vec![RegistryEntry {
+        category: String::new(),
+        tags: Vec::new(),
         archive_url: "https://cdn.example.com/ai.zip".into(),
         ..make_entry("0.1.0", "*")
     }];
@@ -593,6 +606,8 @@ fn leaves_absolute_archive_urls_untouched() {
 #[test]
 fn non_url_base_leaves_relative_entries_untouched() {
     let mut entries = vec![RegistryEntry {
+        category: String::new(),
+        tags: Vec::new(),
         archive_url: "dist/ai.zip".into(),
         ..make_entry("0.1.0", "*")
     }];
@@ -922,4 +937,45 @@ fn signature_rejected_with_wrong_public_key() {
     // valid-format 32-byte hex key, but not the one that signed this entry
     let wrong_key = "00".repeat(32);
     assert!(verify_entry_signature(&entry, &wrong_key).is_err());
+}
+
+// FND-06 key rotation: a source may trust several keys at once.
+#[test]
+fn signature_verifies_against_any_listed_key() {
+    use ed25519_dalek::SigningKey;
+    let entry = signed_entry("stable");
+    let other = hex_encode(
+        SigningKey::from_bytes(&[7u8; 32])
+            .verifying_key()
+            .as_bytes(),
+    );
+
+    assert!(verify_entry_signature(&entry, TEST_PUB_HEX).is_ok());
+    for list in [
+        format!("{other},{TEST_PUB_HEX}"),
+        format!("{TEST_PUB_HEX}, {other}"),
+        format!("{other}\n{TEST_PUB_HEX}"),
+    ] {
+        assert!(verify_entry_signature(&entry, &list).is_ok(), "{list}");
+    }
+    // the signing key dropped from the list = revoked
+    assert!(matches!(
+        verify_entry_signature(&entry, &other),
+        Err(VynmError::Verification(_))
+    ));
+    // a malformed key anywhere in the list is a config error, not a pass
+    assert!(matches!(
+        verify_entry_signature(&entry, &format!("{TEST_PUB_HEX},abcd")),
+        Err(VynmError::Internal(_))
+    ));
+    assert!(matches!(
+        verify_entry_signature(&entry, " , "),
+        Err(VynmError::Internal(_))
+    ));
+}
+
+#[test]
+fn split_public_keys_ignores_separators() {
+    assert_eq!(split_public_keys(" a, b\nc ,,"), vec!["a", "b", "c"]);
+    assert!(split_public_keys("").is_empty());
 }

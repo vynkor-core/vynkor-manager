@@ -56,6 +56,9 @@ struct RawRegistry {
     url: String,
     #[serde(default)]
     public_key: Option<String>,
+    /// FND-06 rotation: several trusted keys; merged with `public_key`.
+    #[serde(default)]
+    public_keys: Vec<String>,
     #[serde(default)]
     allow_unsigned: bool,
     #[serde(default)]
@@ -73,6 +76,9 @@ struct RawRegistry {
 struct RawConfig {
     #[serde(default)]
     plugins_dir: Option<PathBuf>,
+    /// kernel `data_dir`: plugin data snapshots (FND-07)
+    #[serde(default)]
+    data_dir: Option<PathBuf>,
     #[serde(default)]
     registry_url: Option<String>,
     #[serde(default)]
@@ -83,6 +89,26 @@ struct RawConfig {
     allow_unsigned: Option<bool>,
     #[serde(default)]
     registries: Vec<RawRegistry>,
+    /// kernel HTTP `port`/`tls`: where the install pre-flight finds it
+    #[serde(default)]
+    port: Option<u16>,
+    #[serde(default)]
+    tls: Option<bool>,
+}
+
+/// `public_key` plus `public_keys` as one comma-separated value (the form
+/// `verify_entry_signature` takes); `None` when neither names a key.
+fn merge_keys(single: Option<&str>, list: &[String]) -> Option<String> {
+    let keys: Vec<&str> = single
+        .into_iter()
+        .chain(list.iter().map(String::as_str))
+        .flat_map(crate::registry::split_public_keys)
+        .collect();
+    if keys.is_empty() {
+        None
+    } else {
+        Some(keys.join(","))
+    }
 }
 
 /// Map parsed config onto the configured source list:
@@ -129,7 +155,7 @@ fn build_sources(raw: &RawConfig) -> Result<Vec<RegistrySource>, String> {
         out.push(RegistrySource {
             name: r.name.clone(),
             url: r.url.clone(),
-            public_key: r.public_key.clone(),
+            public_key: merge_keys(r.public_key.as_deref(), &r.public_keys),
             allow_unsigned: r.allow_unsigned,
             cache_ttl_secs: r.cache_ttl_secs.unwrap_or(DEFAULT_CACHE_TTL_SECS),
             enabled: r.enabled,
@@ -214,6 +240,12 @@ impl Ctx {
         let mut sources = build_sources(&raw)
             .map_err(|e| VynmError::InvalidInput(format!("{config_path}: {e}")))?;
         apply_env_overrides(&mut sources);
+        if let Some(dir) = &raw.data_dir {
+            crate::data_snapshot::set_config_data_dir(dir.clone());
+        }
+        if let Some(url) = crate::installer::kernel_url_from_config(raw.port, raw.tls) {
+            crate::installer::set_config_kernel_url(url);
+        }
         Ok(Self {
             plugins_dir: resolve_plugins_dir(config_path, raw.plugins_dir.as_deref()),
             sources,
@@ -316,13 +348,18 @@ pub enum Command {
     /// `./`, `../` or `/`, or ending in `.zip`, is an ARCHIVE install;
     /// anything else is `[<source>/]<slug>[@<version>]` against registries.
     /// Archives are not versioned — `./x.zip@1.0` is a hard error.
+    /// With `--dev`, the argument is a local build dir (plugin.json + binary).
     Install {
         slug: String,
+        /// Install a local build dir as a `dev` install: verify shows DEV,
+        /// update skips it
+        #[arg(long, conflicts_with_all = ["source", "allow_unsigned"])]
+        dev: bool,
         /// Registry source name (see the configured sources)
         #[arg(long)]
         source: Option<String>,
         /// Skip the permission confirmation prompt — for scripts/CI
-        #[arg(long)]
+        #[arg(short = 'y', long)]
         yes: bool,
         /// Archive installs only: accept insecure http:// direct archive
         /// URLs (the archive-mode equivalent of allow_unsigned on a source)
@@ -366,6 +403,17 @@ pub enum Command {
     Enable { slug: String },
     /// Stop auto-spawning an installed plugin (drop-in renamed .disabled)
     Disable { slug: String },
+    /// Take hand-placed plugins in the plugin dir into the ledger as dev
+    /// installs: verify reports them as DEV, update skips them. Re-run
+    /// after a rebuild to re-baseline.
+    Adopt {
+        /// plugin slugs (directory names under the plugin dir)
+        #[arg(required = true)]
+        slugs: Vec<String>,
+        /// replace an existing store/local ledger entry (e.g. a TAMPERED one)
+        #[arg(long)]
+        force: bool,
+    },
     /// Verify installed trees against the ledger's tree digests;
     /// no slug = every ledger entry
     Verify {
@@ -595,6 +643,15 @@ pub async fn run(cli: &Cli) -> Result<(), VynmError> {
             yes,
             allow_unsigned,
             dry_run,
+            dev,
+        } if *dev => install_dev_cmd(&ctx, Path::new(slug), *yes, *dry_run).await,
+        Command::Install {
+            slug,
+            source,
+            yes,
+            allow_unsigned,
+            dry_run,
+            ..
         } => match classify_install_target(slug)? {
             // V-15 archive mode: no registry resolution, --source is a misuse
             InstallKind::Archive => {
@@ -634,6 +691,7 @@ pub async fn run(cli: &Cli) -> Result<(), VynmError> {
         Command::Remove { slug } => remove_cmd(&ctx, slug),
         Command::Enable { slug } => enable_cmd(&ctx, slug),
         Command::Disable { slug } => disable_cmd(&ctx, slug),
+        Command::Adopt { slugs, force } => crate::adopt::adopt_cmd(&ctx.tmp_dir, slugs, *force),
         Command::Verify { slug } => crate::verify::verify_cmd(&ctx.tmp_dir, slug.as_deref()),
         Command::Outdated { json } => crate::update::outdated_cmd(&ctx, *json).await,
         Command::Update {
@@ -997,7 +1055,10 @@ async fn install_cmd(
         // V-11: exact-version pin — same candidate order as bare slugs
         // (origin first), filtered to the exact version
         Some(ver) => resolve_pinned(ctx, pinned, slug, ver).await?,
-        None => resolve_unpinned(ctx, pinned, slug).await?,
+        None => {
+            let (src, entries) = resolve_unpinned(ctx, pinned, slug).await?;
+            (src, latest_only(&entries, slug))
+        }
     };
 
     println!("resolved from {}", src.name);
@@ -1030,21 +1091,10 @@ async fn install_cmd(
         binary_path: &installed.binary_path,
         sandbox: installed.sandbox_hint,
     };
-    let written = write_plugin_config(&ctx.plugins_dir, &params)?;
-    match written {
-        true => println!(
-            "   Auto-spawn entry: {}",
-            ctx.plugins_dir
-                .join(format!("{}.yaml", installed.slug))
-                .display()
-        ),
-        false => println!(
-            "   drop-in {} already exists — left untouched",
-            ctx.plugins_dir
-                .join(format!("{}.yaml", installed.slug))
-                .display()
-        ),
-    }
+    println!(
+        "   {}",
+        write_plugin_config(&ctx.plugins_dir, &params)?.message()
+    );
     Ok(ResolutionReceipt {
         source_name: src.name,
     })
@@ -1053,6 +1103,47 @@ async fn install_cmd(
 /// V-15 — archive-mode install: local zip or direct URL, no registry involved.
 /// Same gate/swap/record tail as [`install_cmd`]; the ledger records
 /// `source: "local"` so V-12 update resolution can exclude these installs.
+async fn install_dev_cmd(ctx: &Ctx, dir: &Path, yes: bool, dry_run: bool) -> Result<(), VynmError> {
+    if dry_run {
+        let plan = crate::install_dev::plan(dir)?;
+        print!("{}", format_permission_preview(&plan.manifest));
+        println!(
+            "dry run: would install {}@{} from {} as a dev install ({})",
+            plan.manifest.plugin_id,
+            plan.manifest.version,
+            dir.display(),
+            plan.files.join(", ")
+        );
+        return Ok(());
+    }
+    let installed = crate::install_dev::install_dev(
+        &ctx.tmp_dir,
+        dir,
+        MAX_ARCHIVE_BYTES,
+        MAX_EXTRACTED_BYTES,
+        MAX_ARCHIVE_ENTRIES,
+        |manifest| confirm_install(manifest, yes, std::io::stdin().is_terminal()),
+    )
+    .await?;
+    println!(
+        "✓ {}: installed {} from {} as a dev install",
+        installed.slug,
+        installed.version,
+        dir.display()
+    );
+    let params = DropinParams {
+        slug: &installed.slug,
+        plugin_id: &installed.plugin_id,
+        binary_path: &installed.binary_path,
+        sandbox: installed.sandbox_hint,
+    };
+    println!(
+        "   {}",
+        write_plugin_config(&ctx.plugins_dir, &params)?.message()
+    );
+    Ok(())
+}
+
 async fn install_archive_cmd(
     ctx: &Ctx,
     origin: &str,
@@ -1093,21 +1184,10 @@ async fn install_archive_cmd(
         binary_path: &installed.binary_path,
         sandbox: installed.sandbox_hint,
     };
-    let written = write_plugin_config(&ctx.plugins_dir, &params)?;
-    match written {
-        true => println!(
-            "   Auto-spawn entry: {}",
-            ctx.plugins_dir
-                .join(format!("{}.yaml", installed.slug))
-                .display()
-        ),
-        false => println!(
-            "   drop-in {} already exists — left untouched",
-            ctx.plugins_dir
-                .join(format!("{}.yaml", installed.slug))
-                .display()
-        ),
-    }
+    println!(
+        "   {}",
+        write_plugin_config(&ctx.plugins_dir, &params)?.message()
+    );
     Ok(())
 }
 
@@ -1128,6 +1208,15 @@ fn pick_info_entry<'a>(entries: &'a [RegistryEntry], slug: &str) -> Option<&'a R
         .max_by(|a, b| a.0.cmp(&b.0))
         .map(|(_, e)| e);
     best.or_else(|| matches.first().copied())
+}
+
+/// What an unpinned `install` hands to `install()`: only the entry `info`
+/// and `update` would pick. `install()` takes the first slug match, and a
+/// multi-version document lists the oldest version first.
+fn latest_only(entries: &[RegistryEntry], slug: &str) -> Vec<RegistryEntry> {
+    pick_info_entry(entries, slug)
+        .map(|e| vec![e.clone()])
+        .unwrap_or_default()
 }
 
 fn format_entry_permissions(entry: &RegistryEntry) -> String {
@@ -1585,10 +1674,8 @@ fn new_cmd(name: &str, force: bool) -> Result<(), VynmError> {
     eprintln!("scaffolded ./{name}/");
     println!("next steps:");
     println!("  cd {name}");
-    println!("  cargo build");
-    println!("  # package the archive, then sign the registry entry:");
-    println!("  vynm keygen <name> && vynm sign --key <name>.key --slug {name} --version 0.0.1 \\");
-    println!("    --sha256 <archive-sha256> --archive-url <url> --min 0.1.0");
+    println!("  cargo test && cargo build --release");
+    println!("  # try it locally and publish: see {name}/README.md");
     Ok(())
 }
 
