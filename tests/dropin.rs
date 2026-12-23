@@ -314,3 +314,42 @@ fn write_plugin_config_leaves_disabled_dropin_disabled() {
         "id: stt\nbinary: /custom/stt\n"
     );
 }
+
+/// What `vynm install` leaves for a plugin whose manifest is `manifest`.
+fn installed_dropin(manifest: &str, sandbox: bool) -> String {
+    let tmp = tempdir().unwrap();
+    fs::write(tmp.path().join("plugin.json"), manifest).unwrap();
+    let binary = tmp.path().join("p");
+    let mut p = params("p", binary.to_str().unwrap());
+    p.sandbox = sandbox;
+    render_dropin(&p, true)
+}
+
+// the sandbox has an empty network; a plugin that opens its own connections and was
+// granted the permission needs the host's, or `vynm install network` reaches nobody
+#[test]
+fn a_plugin_with_its_own_connections_keeps_the_network() {
+    for permission in ["network", "PERMISSION_NETWORK"] {
+        let body = installed_dropin(&format!(r#"{{"permissions":["{permission}"]}}"#), true);
+        assert!(
+            body.contains("sandbox: true\nsandbox_network: true\n"),
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn everyone_else_stays_cut_off() {
+    for manifest in [
+        r#"{"permissions":["PERMISSION_STORAGE"]}"#,
+        // these ask the `network` plugin to fetch for them
+        r#"{"permissions":["network"],"requires":["network"]}"#,
+        r#"{"permissions":["network"],"uses":["secrets","network@1"]}"#,
+        "not json",
+    ] {
+        let body = installed_dropin(manifest, true);
+        assert!(!body.contains("sandbox_network"), "{manifest}: {body}");
+    }
+    // without a sandbox there is nothing to open
+    assert!(!installed_dropin(r#"{"permissions":["network"]}"#, false).contains("sandbox_network"));
+}
