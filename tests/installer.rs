@@ -1117,3 +1117,72 @@ fn kernel_url_follows_the_config_port_and_tls() {
     );
     assert_eq!(kernel_url_from_config(None, Some(true)), None);
 }
+
+/// The id names directories under the plugin dir before anything is validated: one with a path
+/// in it must be refused before any of them is touched.
+#[tokio::test]
+async fn archive_plugin_id_with_a_path_is_refused_before_touching_the_disk() {
+    let sandbox = Sandbox::new();
+    let tmp = sandbox.dir.path();
+    let base = plugin_dir(tmp);
+    // `.install-tmp-x/../victim` is `<plugin dir>/victim`
+    let victim = base.join("victim");
+    fs::create_dir_all(&victim).unwrap();
+    fs::create_dir_all(base.join(".install-tmp-x")).unwrap();
+    fs::write(victim.join("file.txt"), "precious").unwrap();
+    make_zip_raw(
+        &tmp.join("evil.zip"),
+        &[(
+            "plugin.json",
+            br#"{"plugin_id":"x/../victim","version":"1.0.0"}"# as &[u8],
+            None,
+        )],
+    );
+
+    let err = install_archive(
+        &ArchiveOrigin::LocalPath(tmp.join("evil.zip")),
+        tmp,
+        MAX_ARCHIVE,
+        MAX_EXTRACTED,
+        MAX_ENTRIES,
+        false,
+        |_| panic!("gate must not fire for an invalid id"),
+    )
+    .await
+    .unwrap_err();
+
+    assert_eq!(
+        fs::read_to_string(victim.join("file.txt")).unwrap(),
+        "precious"
+    );
+    assert!(err.to_string().contains("plugin id"), "{err}");
+}
+
+/// Same for a slug from a registry: staging is cleared before the entry's
+/// signature is checked, so a tampered registry must not choose the path.
+#[tokio::test]
+async fn registry_slug_with_a_path_is_refused_before_touching_the_disk() {
+    let sandbox = Sandbox::new();
+    let tmp = sandbox.dir.path();
+    let base = plugin_dir(tmp);
+    let victim = base.join("victim");
+    fs::create_dir_all(&victim).unwrap();
+    fs::create_dir_all(base.join(".install-tmp-x")).unwrap();
+    fs::write(victim.join("file.txt"), "precious").unwrap();
+
+    let err = install(
+        &[make_entry("x/../victim", "0.1.0", "*")],
+        "001",
+        &test_source("https://registry.example", None),
+        tmp,
+        MAX_ARCHIVE,
+        MAX_EXTRACTED,
+        MAX_ENTRIES,
+        |_| panic!("gate must not fire for an invalid slug"),
+    )
+    .await
+    .unwrap_err();
+
+    assert!(victim.join("file.txt").exists(), "deleted; {err}");
+    assert!(err.to_string().contains("plugin id"), "{err}");
+}

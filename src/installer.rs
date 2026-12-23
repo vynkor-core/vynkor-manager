@@ -33,6 +33,14 @@ pub struct InstalledPlugin {
     pub sandbox_hint: bool,
 }
 
+/// An id from an archive or a registry names directories that are removed and
+/// renamed before the manifest or the signature is checked, so it must not be
+/// a path.
+fn ensure_names_a_dir(slug: &str) -> Result<(), VynmError> {
+    crate::validate::validate_plugin_id(slug)
+        .map_err(|e| VynmError::InvalidInput(format!("invalid plugin id '{slug}': {e}")))
+}
+
 /// Staging directory for an in-progress install. Deliberately placed inside
 /// `plugin_dir()` rather than `/tmp` — the final install step atomically
 /// renames this directory into place, and `fs::rename` fails with EXDEV when
@@ -212,6 +220,8 @@ pub async fn install(
                 "Plugin '{target}' not found. Run 'vynm search <query>' to browse."
             ))
         })?;
+
+    ensure_names_a_dir(&entry.slug)?;
 
     // R10-03 — a revoked entry is never installable, whether it came from a
     // fresh fetch or the stale cache: revocation outlives the cache TTL.
@@ -611,6 +621,7 @@ pub async fn install_archive(
     // extracting. Unparsable manifests still stage (under a neutral name) so
     // validate_manifest produces the canonical refusal and cleanup erases it.
     let slug = peek_plugin_id(&bytes).unwrap_or_else(|| "archive".to_string());
+    ensure_names_a_dir(&slug)?;
 
     let plugin_base = plugin_dir(tmp_dir);
     let stage_dir = tmp_install_dir(&plugin_base, &slug);
