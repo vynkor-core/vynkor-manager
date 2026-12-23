@@ -52,15 +52,24 @@ pub struct DropinParams<'a> {
 /// kernel feature, so non-linux drop-ins omit the key entirely rather than
 /// write a value the kernel ignores there (§10 open question 2). Exposed for
 /// format-pinning integration tests that assert the exact body text.
+///
+/// The kernel's sandbox has a network of its own with nothing in it. A plugin that opens
+/// its own connections, and whose network permission was accepted at install, gets
+/// `sandbox_network: true`; see [`opens_connections`].
 pub fn render_dropin(params: &DropinParams<'_>, include_sandbox: bool) -> String {
     if include_sandbox {
+        let network = if params.sandbox && opens_connections(params.binary_path) {
+            "sandbox_network: true\n"
+        } else {
+            ""
+        };
         format!(
             "# auto-spawn entry written by `vynm install {}` — edit to tune, remove to disable\n\
              id: {}\n\
              binary: {}\n\
              restart: on-failure\n\
              max_restarts: 5\n\
-             sandbox: {}\n",
+             sandbox: {}\n{network}",
             params.slug,
             params.plugin_id,
             params.binary_path.display(),
@@ -78,6 +87,30 @@ pub fn render_dropin(params: &DropinParams<'_>, include_sandbox: bool) -> String
             params.binary_path.display()
         )
     }
+}
+
+/// Whether the plugin installed at `binary` talks to the internet itself: its manifest has
+/// the network permission and does not name the `network` plugin, which fetches for the
+/// others. An unreadable manifest means no.
+fn opens_connections(binary: &Path) -> bool {
+    let Some(manifest) = binary
+        .parent()
+        .and_then(|dir| fs::read(dir.join("plugin.json")).ok())
+        .and_then(|raw| serde_json::from_slice::<serde_json::Value>(&raw).ok())
+    else {
+        return false;
+    };
+    let names = |key: &str, wanted: &[&str]| {
+        manifest[key].as_array().is_some_and(|list| {
+            list.iter()
+                .filter_map(|v| v.as_str())
+                // `uses` may ask for an interface version: `network@1`
+                .any(|v| wanted.contains(&v.split('@').next().unwrap_or(v)))
+        })
+    };
+    names("permissions", &["network", "PERMISSION_NETWORK"])
+        && !names("requires", &["network"])
+        && !names("uses", &["network"])
 }
 
 /// Write a per-plugin drop-in config `plugins_dir/<slug>.yaml` (R10-01) so the

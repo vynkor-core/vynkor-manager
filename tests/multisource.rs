@@ -26,6 +26,11 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 fn build_archive(slug: &str, version: &str) -> (Vec<u8>, String) {
+    build_archive_requiring(slug, version, &[])
+}
+
+fn build_archive_requiring(slug: &str, version: &str, requires: &[&str]) -> (Vec<u8>, String) {
+    let requires = serde_json::to_string(requires).unwrap();
     let mut buf = std::io::Cursor::new(Vec::new());
     {
         let mut zip = zip::ZipWriter::new(&mut buf);
@@ -33,7 +38,7 @@ fn build_archive(slug: &str, version: &str) -> (Vec<u8>, String) {
             .compression_method(zip::CompressionMethod::Stored);
         zip.start_file("plugin.json", opts).unwrap();
         let json = format!(
-            r#"{{"plugin_id":"{slug}","version":"{version}","permissions":[],"binary":"{slug}","kernel_compatibility_range":{{"min":"0.1.0","max":"*"}}}}"#
+            r#"{{"plugin_id":"{slug}","version":"{version}","permissions":[],"binary":"{slug}","requires":{requires},"kernel_compatibility_range":{{"min":"0.1.0","max":"*"}}}}"#
         );
         zip.write_all(json.as_bytes()).unwrap();
         zip.start_file(slug, opts).unwrap();
@@ -570,4 +575,54 @@ async fn list_from_empty_source_prints_friendly_line() {
         "unexpected: {out}"
     );
     drop(s1);
+}
+
+#[tokio::test]
+async fn install_brings_the_plugins_it_requires() {
+    let sb = Sandbox::new();
+    let (weather, weather_sha) = build_archive_requiring("weather", "1.0.0", &["network"]);
+    let (network, network_sha) = build_archive("network", "1.0.0");
+    let (mut server, url) = serve(vec![
+        ("weather", "1.0.0", &weather_sha),
+        ("network", "1.0.0", &network_sha),
+    ])
+    .await;
+    serve_archive_at(&mut server, "/weather.zip", weather).await;
+    serve_archive_at(&mut server, "/network.zip", network).await;
+    let cfg = sb.config(&sources_yaml(&[("first", &url, true, true)]));
+
+    let plugins = sb.dir.path().join("plugins");
+    let (ok, output) = vynm(
+        &cfg,
+        sb.dir.path(),
+        &plugins,
+        &["install", "weather", "--yes"],
+    );
+    assert!(ok, "install failed: {output}");
+    assert!(output.contains("weather needs network"), "{output}");
+    let ledger = vynkor_manager::state::load_state(sb.dir.path());
+    assert!(ledger.get("weather").is_some());
+    assert!(ledger.get("network").is_some(), "{output}");
+}
+
+#[tokio::test]
+async fn a_required_plugin_no_registry_has_is_named_and_the_install_stands() {
+    let sb = Sandbox::new();
+    let (weather, sha) = build_archive_requiring("weather", "1.0.0", &["gone"]);
+    let (mut server, url) = serve(vec![("weather", "1.0.0", &sha)]).await;
+    serve_archive_at(&mut server, "/weather.zip", weather).await;
+    let cfg = sb.config(&sources_yaml(&[("first", &url, true, true)]));
+
+    let plugins = sb.dir.path().join("plugins");
+    let (ok, output) = vynm(
+        &cfg,
+        sb.dir.path(),
+        &plugins,
+        &["install", "weather", "--yes"],
+    );
+    assert!(ok, "install failed: {output}");
+    assert!(
+        output.contains("weather will not start without gone"),
+        "{output}"
+    );
 }

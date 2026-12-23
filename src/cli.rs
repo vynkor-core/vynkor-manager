@@ -3,6 +3,7 @@
 //! user-facing contract: subcommands take `--source <name>` from day one
 //! (§6.5 — adding sources later changes resolution logic, never grammar).
 
+use std::collections::{BTreeSet, VecDeque};
 use std::fs;
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -664,9 +665,7 @@ pub async fn run(cli: &Cli) -> Result<(), VynmError> {
             }
             InstallKind::Registry => {
                 let pinned = pin_source(&ctx, source.as_deref(), slug)?;
-                install_cmd(&ctx, pinned.as_ref(), slug, *yes, *dry_run)
-                    .await
-                    .map(|_| ())
+                install_with_required(&ctx, pinned.as_ref(), slug, *yes, *dry_run).await
             }
         },
         Command::Search {
@@ -728,6 +727,8 @@ pub async fn run(cli: &Cli) -> Result<(), VynmError> {
 /// scraping stdout.
 pub struct ResolutionReceipt {
     pub source_name: String,
+    /// plugins the installed one names in its manifest's `requires`
+    pub requires: Vec<String>,
 }
 
 /// §7.2 target grammar (V-11): `[<source>/]<slug>[@<version>]`. Slugs never
@@ -1042,6 +1043,42 @@ async fn resolve_pinned(
     )))
 }
 
+/// [`install_cmd`] and then every plugin it requires that is not installed yet, each
+/// with its own permission question. The kernel refuses to load a plugin whose
+/// `requires` is not met, so without this a first `vynm install weather` ends in a
+/// plugin that never starts. A dependency that cannot be installed is named and does
+/// not undo what was: the operator may have it from somewhere else.
+async fn install_with_required(
+    ctx: &Ctx,
+    pinned: Option<&RegistrySource>,
+    target: &str,
+    yes: bool,
+    dry_run: bool,
+) -> Result<(), VynmError> {
+    let slug = parse_target(target).slug.to_string();
+    let first = install_cmd(ctx, pinned, target, yes, dry_run).await?;
+    let mut queue: VecDeque<(String, String)> = required_by(&slug, first.requires);
+    let mut seen = BTreeSet::from([slug]);
+    while let Some((by, need)) = queue.pop_front() {
+        if !seen.insert(need.clone()) || load_state(&ctx.tmp_dir).get(&need).is_some() {
+            continue;
+        }
+        println!("{by} needs {need}");
+        match install_cmd(ctx, pinned, &need, yes, dry_run).await {
+            Ok(done) => queue.extend(required_by(&need, done.requires)),
+            Err(e) => eprintln!("warning: {by} will not start without {need}: {e}"),
+        }
+    }
+    Ok(())
+}
+
+fn required_by(slug: &str, requires: Vec<String>) -> VecDeque<(String, String)> {
+    requires
+        .into_iter()
+        .map(|r| (slug.to_string(), r))
+        .collect()
+}
+
 async fn install_cmd(
     ctx: &Ctx,
     pinned: Option<&RegistrySource>,
@@ -1069,9 +1106,11 @@ async fn install_cmd(
         println!("dry run: nothing written");
         return Ok(ResolutionReceipt {
             source_name: src.name,
+            requires: Vec::new(),
         });
     }
 
+    let mut requires = Vec::new();
     let installed = install(
         &entries,
         slug,
@@ -1080,7 +1119,10 @@ async fn install_cmd(
         MAX_ARCHIVE_BYTES,
         MAX_EXTRACTED_BYTES,
         MAX_ARCHIVE_ENTRIES,
-        |manifest| confirm_install(manifest, yes, std::io::stdin().is_terminal()),
+        |manifest| {
+            requires = manifest.requires.clone();
+            confirm_install(manifest, yes, std::io::stdin().is_terminal())
+        },
     )
     .await?;
 
@@ -1097,6 +1139,7 @@ async fn install_cmd(
     );
     Ok(ResolutionReceipt {
         source_name: src.name,
+        requires,
     })
 }
 
@@ -1511,6 +1554,7 @@ async fn search_cmd(
     }
     Ok(Some(ResolutionReceipt {
         source_name: source_name.to_string(),
+        requires: Vec::new(),
     }))
 }
 
