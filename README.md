@@ -1,152 +1,113 @@
-# vynkor-manager
+# Vynkor manager
 
-[![crates.io](https://img.shields.io/crates/v/vynkor-manager.svg)](https://crates.io/crates/vynkor-manager)
+`vynm` installs, updates and checks plugins for the
+[Vynkor kernel](https://github.com/vynkor-core/vynkor). It downloads a signed archive,
+verifies it, shows what the plugin asks for, and writes the file the kernel starts it from.
+
+[![Release](https://img.shields.io/github/v/release/vynkor-core/vynkor-manager?label=release)](https://github.com/vynkor-core/vynkor-manager/releases/latest)
 [![CI](https://github.com/vynkor-core/vynkor-manager/actions/workflows/ci.yml/badge.svg)](https://github.com/vynkor-core/vynkor-manager/actions/workflows/ci.yml)
+[![License](https://img.shields.io/badge/license-MIT%20or%20Apache--2.0-blue)](#license)
 
-Plugin marketplace manager for [vynkor](https://github.com/vynkor-core/vynkor).
-The binary is **`vynm`**: it installs, updates, and manages kernel plugins from
-registries.
+[Plugin catalog](https://vynkor.win/marketplace) ·
+[Kernel](https://github.com/vynkor-core/vynkor) ·
+[Report a problem](https://github.com/vynkor-core/vynkor-manager/issues)
 
 ## Install
 
-```bash
-# prebuilt static binary (Linux x86_64/aarch64) together with the kernel,
-# sha256-verified, into ~/.local/bin:
-curl -fsSL https://github.com/vynkor-core/vynkor/releases/latest/download/install.sh | bash
+Together with the kernel, checked by sha256, into `~/.local/bin` (Linux x86_64, aarch64):
 
-# or from source (needs protoc):
+```bash
+curl -fsSL https://vynkor.win/install.sh | bash
+```
+
+Or from source, with stable Rust and `protoc`:
+
+```bash
 cargo install --git https://github.com/vynkor-core/vynkor-manager vynkor-manager
 ```
 
-Releases are tag-driven (`git tag vX.Y.Z`, see `.github/workflows/release.yml`)
-and ship `vynm-<target>.tar.gz` + `SHA256SUMS` with a build-provenance
-attestation.
+## Use
 
-On first use vynm creates `~/.config/vyn/config.yaml` with the official
-plugin registry pre-filled and every field documented inline — that file is
-the single place where download sources live; edit it to repoint or add
-sources. `vynm init [--force]` writes/regenerates the same starter config on
-demand.
-
-## What's inside
-
-- `state` — `installed.json` ledger (`~/.local/share/vyn/` or
-  `$VYNM_STATE_DIR`): one record per installed plugin with version, sha256,
-  origin source, tree digest, and the version an install replaced (rollback).
-  Older ledgers read back with per-field defaults, never errors.
-- `dropin` — per-plugin auto-spawn drop-ins for the kernel
-  (`<plugins.d>/<slug>.yaml`): write via `create_new` (O_EXCL — never follows
-  a planted symlink), remove, disable/enable by rename (`.yaml.disabled`), and
-  uninstall (dir + ledger record). Non-linux targets omit the `sandbox:` key,
-  which only the linux kernel honors.
-- `validate` — shared slug/plugin-id shape gate: non-empty ASCII
-  `[A-Za-z0-9._-]`, bounded length, no bare path components.
-- `package` — turn a built plugin directory into the distribution artifacts:
-  release zip + `-src.zip`, `checksum.sha256`, Ed25519 `signature.sig`, the
-  `dist/<slug>/versions/<version>/` layout, `latest.json`, and a v2
-  `registry.json` upsert.
-- `rollback` / `bundle` — restore the previous installed version kept by the
-  last update, and move plugins between machines as one offline archive.
-  An update also copies the plugin's data (`<data_dir>/plugins/<slug>` and
-  its `database` namespace `<data_dir>/plugins/database/<slug>.db*`) to
-  `<slug>.prev.data`; `rollback` swaps it back, so the old binary never
-  reads data the new one migrated. `data_dir` comes from the kernel config
-  (default `~/.local/share/vyn/data`). Update an idle plugin: the copy is
-  taken while the kernel runs.
-
-Env overrides follow the manager namespace: `VYNM_STATE_DIR`,
-`VYNM_PLUGIN_DIR`, `VYNM_DATA_DIR`.
-
-## Dependency direction
-
-`vynkor-manager` never depends on the kernel crate; both depend on
-[`vynkor-wire`](https://github.com/vynkor-core/vynkor-wire) for shared types
-(manifest parsing/validation included). The kernel has no runtime awareness of
-vynm — drop-ins are just files.
-
-## CLI
-
-`vynm` manages plugins across one or more configured registry sources:
-
-```text
-vynm install <target> [--source N] [-y] [--allow-unsigned] [--dry-run]
-vynm install --dev <build-dir> [-y] [--dry-run]
-vynm search <query> [--source N] [--json]
-vynm info <target> [--source N] [--json]
-vynm list [--source N] [--json]
-vynm outdated [--json]
-vynm update [slug] [--force] [-y] [--dry-run]
-vynm verify [slug]
-vynm adopt <slug>... [--force]
-vynm rollback <slug>
-vynm remove|enable|disable <slug>
-vynm bundle export [slugs...] [--out F] [--force]
-vynm bundle import <archive> [--force]
-vynm cache clean
-vynm keygen|sign|new          # maintainer tooling
-vynm package <dir> --name N --description D [--key F] ...   # see --help
-vynm completions <bash|zsh|fish>
+```bash
+vynm search weather
+vynm install weather      # shows its permissions and asks; installs `network` too, which it needs
+vynm verify               # has anything changed since the install?
+vynm update               # one plan, one question
+vynm rollback weather     # back to the previous version, with its data
 ```
 
-`<target>` is `[<source>/]<slug>[@<version>]`. Archives bypass registries:
-a path (`./x.zip`) or direct URL installs without a signature/sha256-channel
-guarantee. `--dry-run` resolves and prints the plan (permissions included)
-but writes nothing. `bundle` moves installed plugins to air-gapped machines;
-import verifies every tree digest against the bundled ledger before
-committing anything.
+| Command | What it does |
+|---|---|
+| `search`, `info`, `list`, `outdated` | look; add `--json` for scripts |
+| `install <target>` | from the store, an archive (`./x.zip`, a URL) or, with `--dev`, a local build |
+| `update [slug]` | newer versions only; a rebuild of the same version needs `--force` |
+| `verify [slug]` | compare installed files with what was installed |
+| `rollback <slug>` | the version before the last update |
+| `enable`, `disable`, `remove <slug>` | start with the kernel or not; uninstall |
+| `adopt <slug>…` | take plugins you put there by hand into the ledger |
+| `bundle export`, `bundle import` | move plugins to a computer without internet |
+| `new <name>` | start a plugin: code, tests, CI and a README |
+| `keygen`, `sign`, `package` | publish your own |
+| `init`, `cache clean`, `completions <shell>` | housekeeping |
 
-`adopt` takes plugins you put in the plugin dir by hand (a local build, a
-copied tree) into the ledger as `dev` installs: `verify` reports them as
-`DEV` (or `DEV (changed since adopt)`) instead of `TAMPERED`, and `update`
-never replaces them. Re-run it after a rebuild to re-baseline; `--force`
-re-records a store install whose tree you rebuilt. `vynm install <slug>`
-over a dev install hands it back to the store.
+`<target>` is `[<source>/]<slug>[@<version>]`. `--dry-run` prints the plan and writes nothing.
 
-`install --dev <dir>` installs a local build (a dir with `plugin.json` and
-the built binary, the layout `vynm package` takes) through the same pipeline
-as an archive install: manifest check, permission prompt, swap with the
-previous tree kept for `rollback`, drop-in config. The ledger records it as
-`dev` with the build dir as its source, so `verify` shows `DEV` and `update`
-skips it. Only the files the manifest lists (or the binary and
-`plugin.json`) are copied.
+## What it checks
 
-Plugin ids follow the kernel's registration rule everywhere `vynm` takes
-one (`new`, `package`, and `plugin.json` on `install`): at most 32 bytes
-(the frame target width), ASCII letters, digits, `.`, `-`, `_`, and not
-`kernel`.
+- The Ed25519 signature of every store plugin, its sha256, whether the version was
+  withdrawn, and whether your kernel is new enough. A mismatch stops the install.
+- An archive from a path or a URL has no store signature: you vouch for it.
+- Permissions are shown before anything is written. Plugins that a plugin needs are
+  installed too, each with its own question.
+- A plugin starts in the kernel's sandbox. It gets a network only if it has the network
+  permission and opens connections itself.
 
-### Starting a plugin
+`vynm` never overwrites a file in `plugins.d/` that already exists, so your settings survive
+updates.
 
-`vynm new <name>` scaffolds a Rust plugin: `plugin.json`, `Cargo.toml`
-(published `vynkor-sdk`), `src/main.rs` with one `hello` action and its unit
-tests, a GitHub Actions workflow (fmt, clippy, test, release build), and a
-README with the local-install and `vynm package` steps.
+## Files
 
-### Exit codes — scripting contract
+| Path | Holds |
+|---|---|
+| `~/.config/vyn/config.yaml` | plugin sources, shared with the kernel; `vynm init` creates it |
+| `~/.config/vyn/plugins.d/<slug>.yaml` | how the kernel starts the plugin |
+| `~/.local/lib/vyn/plugins/<slug>/` | the plugin |
+| `~/.local/share/vyn/installed.json` | what was installed, from where, with which checksum |
 
-The mapping is type-based, not message-based: security refusals carry the
-`Verification` error class internally. This table is stable API for scripts:
+`VYNM_PLUGIN_DIR`, `VYNM_STATE_DIR` and `VYNM_DATA_DIR` move them.
+
+An update also copies the plugin's data, and `rollback` puts it back, so an old version
+never reads data that a new one converted. The copy is taken while the kernel runs: update a
+plugin when it is idle.
+
+## Exit codes
+
+Stable, for scripts:
 
 | Code | Meaning |
 |---|---|
 | `0` | success |
-| `1` | generic failure (bad input, missing plugin, manifest invalid, …) |
-| `2` | network error (registry fetch/download failed) |
-| `3` | verification failure — signature mismatch, digest mismatch,
-  revoked entry, malformed/zip-slip archive, tampered tree |
+| `1` | bad input, missing plugin, invalid manifest and other failures |
+| `2` | network error |
+| `3` | verification failed: signature, checksum, withdrawn version, damaged archive, changed files |
 
-### Shell completion
+## Plugin ids
 
-Static scripts: `vynm completions bash > …` (likewise `zsh`, `fish`).
-Dynamic slug completion is exposed as the hidden command `__complete-slugs`,
-which serves the LOCAL registry caches first (instant, offline) and only
-touches the network when no usable cache exists.
+Up to 32 ASCII letters, digits, `.`, `-` and `_`; not `kernel`. The kernel has the same rule.
 
-## Gates
+## Develop
 
-Same as every vynkor repo: `cargo test`, `cargo clippy --all-targets -- -D
-warnings`, `cargo fmt --check`.
+```bash
+cargo test
+cargo clippy --all-targets -- -D warnings
+cargo fmt --check
+```
+
+`vynm` does not depend on the kernel: both use
+[`vynkor-wire`](https://github.com/vynkor-core/vynkor-wire) for manifests, and meet only in the
+files above. [docs/history](docs/history) keeps the notes from building it. Releases:
+[RELEASING.md](https://github.com/vynkor-core/vynkor/blob/develop/docs/RELEASING.md).
 
 ## License
 
-MIT
+[MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
